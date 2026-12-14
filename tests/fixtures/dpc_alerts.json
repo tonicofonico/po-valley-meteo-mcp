@@ -1,0 +1,25 @@
+{
+  "type": "FeatureCollection",
+  "features": [
+    {
+      "type": "Feature",
+      "properties": {
+        "zona_allerta": "IM-09",
+        "data": "2026-12-06",
+        "criticita_idrogeologica": "Criticita' gialla",
+        "criticita_idraulica": "Assenza di fenomeni significativi prevedibili",
+        "criticita_temporali": "Criticita' gialla"
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "zona_allerta": "Lomb-04",
+        "data": "2026-12-06",
+        "criticita_idrogeologica": "Criticita' arancione",
+        "criticita_idraulica": "Criticita' gialla",
+        "criticita_temporali": "Assenza di fenomeni significativi prevedibili"
+      }
+    }
+  ]
+}

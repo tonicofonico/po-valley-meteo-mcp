@@ -1,0 +1,47 @@
+[
+  {
+    "idsensore": "1001",
+    "idstazione": "ST_NEAR",
+    "nomestazione": "Milano Brera",
+    "tipologia": "Temperatura",
+    "lat": "45.4720",
+    "lng": "9.1880",
+    "datastop": null
+  },
+  {
+    "idsensore": "1002",
+    "idstazione": "ST_NEAR",
+    "nomestazione": "Milano Brera",
+    "tipologia": "Umidita' Relativa",
+    "lat": "45.4720",
+    "lng": "9.1880",
+    "datastop": null
+  },
+  {
+    "idsensore": "2001",
+    "idstazione": "ST_SECOND",
+    "nomestazione": "Milano Lambrate",
+    "tipologia": "Temperatura",
+    "lat": "45.4850",
+    "lng": "9.2360",
+    "datastop": ""
+  },
+  {
+    "idsensore": "2002",
+    "idstazione": "ST_SECOND",
+    "nomestazione": "Milano Lambrate",
+    "tipologia": "Velocita' Vento",
+    "lat": "45.4850",
+    "lng": "9.2360",
+    "datastop": ""
+  },
+  {
+    "idsensore": "9001",
+    "idstazione": "ST_FAR",
+    "nomestazione": "Bergamo",
+    "tipologia": "Temperatura",
+    "lat": "45.6983",
+    "lng": "9.6773",
+    "datastop": null
+  }
+]

@@ -1,0 +1,17 @@
+[
+  {
+    "name": "20261205_1800.json",
+    "type": "file",
+    "download_url": "https://raw.githubusercontent.com/pcm-dpc/DPC-Bollettini-Criticita-Idrogeologica-Idraulica/master/files/20261205_1800.json"
+  },
+  {
+    "name": "20261206_1500.json",
+    "type": "file",
+    "download_url": "https://raw.githubusercontent.com/pcm-dpc/DPC-Bollettini-Criticita-Idrogeologica-Idraulica/master/files/20261206_1500.json"
+  },
+  {
+    "name": "README.md",
+    "type": "file",
+    "download_url": "https://raw.githubusercontent.com/pcm-dpc/DPC-Bollettini-Criticita-Idrogeologica-Idraulica/master/files/README.md"
+  }
+]

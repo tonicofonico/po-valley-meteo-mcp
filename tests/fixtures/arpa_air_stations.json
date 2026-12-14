@@ -1,0 +1,29 @@
+[
+  {
+    "idsensore": "5001",
+    "idstazione": "AQ_MILANO",
+    "nomestazione": "Milano Pascal",
+    "nometiposensore": "PM2.5",
+    "lat": "45.4780",
+    "lng": "9.2350",
+    "datastop": null
+  },
+  {
+    "idsensore": "5002",
+    "idstazione": "AQ_MILANO",
+    "nomestazione": "Milano Pascal",
+    "nometiposensore": "PM10",
+    "lat": "45.4780",
+    "lng": "9.2350",
+    "datastop": null
+  },
+  {
+    "idsensore": "5003",
+    "idstazione": "AQ_MILANO",
+    "nomestazione": "Milano Pascal",
+    "nometiposensore": "Biossido di Azoto (NO2)",
+    "lat": "45.4780",
+    "lng": "9.2350",
+    "datastop": null
+  }
+]

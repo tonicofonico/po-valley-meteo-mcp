@@ -1,0 +1,13 @@
+{
+  "latitude": 45.46,
+  "longitude": 9.19,
+  "timezone": "Europe/Rome",
+  "hourly": {
+    "time": ["2026-12-06T08:00", "2026-12-06T09:00"],
+    "pm2_5": [28.4, 24.1],
+    "pm10": [38.0, 33.2],
+    "nitrogen_dioxide": [42.0, 36.5],
+    "ozone": [18.0, 25.0],
+    "aerosol_optical_depth": [0.16, 0.14]
+  }
+}

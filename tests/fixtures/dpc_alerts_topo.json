@@ -1,0 +1,55 @@
+{
+  "type": "Topology",
+  "transform": {
+    "scale": [0.001, 0.001],
+    "translate": [8.5, 45.0]
+  },
+  "arcs": [
+    [[500, 400], [500, 0], [0, 300], [-500, 0], [0, -300]],
+    [[500, 800], [400, 0], [0, 300], [-400, 0], [0, -300]],
+    [[1000, 600], [400, 0], [0, 300], [-400, 0], [0, -300]]
+  ],
+  "objects": {
+    "20261206_1500_today": {
+      "type": "GeometryCollection",
+      "geometries": [
+        {
+          "type": "Polygon",
+          "arcs": [[0]],
+          "properties": {
+            "Nome zona": "Nodo Idraulico di Milano",
+            "Comuni": ["Milano", "Monza"],
+            "Per rischio idrogeologico": "Criticita' gialla",
+            "Per rischio idraulico": "Assenza di fenomeni significativi prevedibili",
+            "Per rischio temporali": "Criticita' gialla",
+            "Rappresentata nella mappa": "Criticita' gialla"
+          }
+        },
+        {
+          "type": "Polygon",
+          "arcs": [[1]],
+          "properties": {
+            "Nome zona": "Laghi e Prealpi Varesine",
+            "Comuni": ["Varese", "Como"],
+            "Per rischio idrogeologico": "Criticita' arancione",
+            "Per rischio idraulico": "Criticita' gialla",
+            "Per rischio temporali": "Assenza di fenomeni significativi prevedibili",
+            "Rappresentata nella mappa": "Criticita' arancione"
+          }
+        },
+        {
+          "type": "Polygon",
+          "arcs": [[2]],
+          "properties": {
+            "Nome zona": "Orobie bergamasche",
+            "Comuni": ["Bergamo"],
+            "Per rischio idrogeologico": "Assenza di fenomeni significativi prevedibili",
+            "Per rischio idraulico": "Assenza di fenomeni significativi prevedibili",
+            "Per rischio temporali": "Assenza di fenomeni significativi prevedibili",
+            "Rappresentata nella mappa": "Assenza di fenomeni significativi prevedibili"
+          }
+        }
+      ]
+    }
+  }
+}

@@ -1,0 +1,13 @@
+{
+  "latitude": 45.98,
+  "longitude": 9.13,
+  "timezone": "Europe/Rome",
+  "hourly": {
+    "time": ["2026-12-06T22:00", "2026-12-06T23:00"],
+    "wind_speed_300hPa": [18.2, 19.5],
+    "wind_speed_500hPa": [11.0, 12.1],
+    "wind_speed_850hPa": [5.4, 6.0],
+    "wind_direction_500hPa": [285.0, 290.0],
+    "wind_direction_850hPa": [275.0, 280.0]
+  }
+}

@@ -1,0 +1,20 @@
+{
+  "results": [
+    {
+      "id": 3173435,
+      "name": "Bergamo",
+      "latitude": 45.69601,
+      "longitude": 9.66721,
+      "country_code": "IT",
+      "admin1": "Lombardia"
+    },
+    {
+      "id": 9999999,
+      "name": "Bergamo",
+      "latitude": 44.1000,
+      "longitude": 11.2000,
+      "country_code": "IT",
+      "admin1": "Toscana"
+    }
+  ]
+}

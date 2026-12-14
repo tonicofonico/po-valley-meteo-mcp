@@ -1,0 +1,669 @@
+"""Async Open-Meteo and CAMS air quality connectors."""
+
+from __future__ import annotations
+
+import logging
+from datetime import UTC, datetime
+from typing import Any
+from zoneinfo import ZoneInfo
+
+import httpx
+from pydantic import BaseModel, Field
+
+from padana_meteo.cache import (
+    MAX_STALE_FORECAST_S,
+    MAX_STALE_REALTIME_S,
+    TTL_CAMS_AQ,
+    TTL_OPEN_METEO_LONG,
+    TTL_OPEN_METEO_PRESSURE,
+    TTL_OPEN_METEO_SHORT,
+    AsyncCache,
+    normalize_coord_key,
+)
+from padana_meteo.models import AirQualityObservation, Coordinates, HourlyPoint, MinutelySlot
+
+logger = logging.getLogger(__name__)
+
+DEFAULT_TIMEOUT = 6.0
+FORECAST_URL = "https://api.open-meteo.com/v1/forecast"
+AIR_QUALITY_URL = "https://air-quality-api.open-meteo.com/v1/air-quality"
+GEOCODING_URL = "https://geocoding-api.open-meteo.com/v1/search"
+TTL_GEOCODING = 30 * 24 * 3600  # 30 days
+ROME_TZ = ZoneInfo("Europe/Rome")
+
+LAM_MODELS = (
+    "italia_meteo_arpae_icon_2i",
+    "icon_d2",
+    "meteofrance_arome_france_hd",
+)
+ECMWF_MODEL = "ecmwf_ifs025"
+
+MINUTELY_15_VARS = (
+    "precipitation",
+    "temperature_2m",
+    "wind_gusts_10m",
+    "weather_code",
+)
+
+HOURLY_SHORT_VARS = (
+    "temperature_2m",
+    "apparent_temperature",
+    "dew_point_2m",
+    "relative_humidity_2m",
+    "precipitation",
+    "rain",
+    "wind_speed_10m",
+    "wind_direction_10m",
+    "wind_gusts_10m",
+    "soil_temperature_0cm",
+    "cloud_cover",
+    "cloud_cover_low",
+    "cloud_cover_mid",
+    "cloud_cover_high",
+    "cape",
+    "sunshine_duration",
+    "freezing_level_height",
+    "weather_code",
+)
+
+PRESSURE_VARS = (
+    "wind_speed_300hPa",
+    "wind_speed_500hPa",
+    "wind_speed_850hPa",
+    "wind_direction_500hPa",
+    "wind_direction_850hPa",
+)
+
+CAMS_VARS = (
+    "pm2_5",
+    "pm10",
+    "nitrogen_dioxide",
+    "ozone",
+    "aerosol_optical_depth",
+)
+
+_HOURLY_VALUE_FIELDS = tuple(f for f in HourlyPoint.model_fields if f != "time")
+
+
+class LamForecastResult(BaseModel):
+    """Short-range LAM multi-model forecast and 15-minute nowcast slots."""
+
+    models: dict[str, list[HourlyPoint]] = Field(default_factory=dict)
+    minutely_15: list[MinutelySlot] = Field(default_factory=list)
+    degraded: bool = False
+
+
+class LongRangeDay(BaseModel):
+    """Daily ECMWF medium/long-range summary."""
+
+    date: str
+    temp_min_c: float | None = None
+    temp_max_c: float | None = None
+    precip_sum_mm: float | None = None
+    precip_prob_max_pct: float | None = None
+    wind_max_kmh: float | None = None
+    wind_gust_max_kmh: float | None = None
+    weather_code: int | None = None
+
+
+class LongRangeResult(BaseModel):
+    """ECMWF medium/long-range result."""
+
+    days: list[LongRangeDay] = Field(default_factory=list)
+    hourly: list[HourlyPoint] = Field(default_factory=list)
+    degraded: bool = False
+
+
+class CamsAirQualityResult(BaseModel):
+    """CAMS air quality and aerosol optical depth result."""
+
+    current: AirQualityObservation | None = None
+    hourly: list[HourlyPoint] = Field(default_factory=list)
+    degraded: bool = False
+
+
+def _at(seq: list[Any] | None, idx: int) -> Any:
+    if seq is None or idx >= len(seq):
+        return None
+    return seq[idx]
+
+
+def _to_float(val: Any) -> float | None:
+    if val is None:
+        return None
+    try:
+        return float(val)
+    except (TypeError, ValueError):
+        return None
+
+
+def _to_int(val: Any) -> int | None:
+    if val is None:
+        return None
+    try:
+        return int(round(float(val)))
+    except (TypeError, ValueError):
+        return None
+
+
+def _normalize_utc(dt: datetime | None) -> datetime:
+    if dt is None:
+        return datetime.now(UTC)
+    if dt.tzinfo is None:
+        return dt.replace(tzinfo=ROME_TZ).astimezone(UTC)
+    return dt.astimezone(UTC)
+
+
+def _parse_iso_utc(raw: str) -> datetime | None:
+    text = raw.strip()
+    if text.endswith("Z"):
+        text = f"{text[:-1]}+00:00"
+    try:
+        dt = datetime.fromisoformat(text)
+    except ValueError:
+        return None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=ROME_TZ)
+    return dt.astimezone(UTC)
+
+
+async def _fetch_json_cached(
+    url: str,
+    params: dict[str, Any],
+    *,
+    cache_key: str,
+    source: str,
+    ttl_seconds: int,
+    max_stale_s: float = MAX_STALE_REALTIME_S,
+    cache: AsyncCache | None,
+    client: httpx.AsyncClient | None,
+    timeout: float,
+) -> tuple[dict[str, Any] | None, bool]:
+    """Fetch JSON from URL with cache lookup and bounded stale fallback."""
+    if cache is not None:
+        cached = await cache.get(cache_key)
+        if cached is not None and isinstance(cached.value, dict):
+            return cached.value, False
+
+    owns_client = client is None
+    http = client or httpx.AsyncClient(timeout=timeout)
+    try:
+        resp = await http.get(url, params=params, timeout=timeout)
+        resp.raise_for_status()
+        payload = resp.json()
+        if not isinstance(payload, dict):
+            raise ValueError("Unexpected non-dict JSON response")
+        if cache is not None:
+            await cache.set(cache_key, payload, source=source, ttl_seconds=ttl_seconds)
+        return payload, False
+    except (httpx.HTTPError, ValueError) as exc:
+        logger.warning("Open-Meteo fetch failed for %s (%s): %s", source, cache_key, exc)
+        if cache is not None:
+            stale = await cache.get(cache_key, allow_stale=True, max_stale_s=max_stale_s)
+            if stale is not None and isinstance(stale.value, dict):
+                return stale.value, True
+        return None, True
+    finally:
+        if owns_client:
+            await http.aclose()
+
+
+def _normalize_om_time(ts: Any, payload: dict[str, Any]) -> str:
+    text = str(ts).strip()
+    if not text or text.endswith("Z") or "+" in text[10:] or "-" in text[10:]:
+        return text
+    tz_label = str(payload.get("timezone") or "").strip().upper()
+    tz_abbr = str(payload.get("timezone_abbreviation") or "").strip().upper()
+    if tz_label in ("UTC", "GMT") or tz_abbr in ("UTC", "GMT"):
+        return f"{text}Z"
+    return text
+
+
+def _extract_model_hourly(
+    hourly_dict: dict[str, Any],
+    model: str | None,
+    *,
+    payload: dict[str, Any] | None = None,
+) -> list[HourlyPoint]:
+    times = hourly_dict.get("time") or []
+    if not times:
+        return []
+    pl = payload or {}
+
+    def col(var: str) -> list[Any] | None:
+        if model is not None:
+            suffixed = f"{var}_{model}"
+            if suffixed in hourly_dict:
+                return hourly_dict[suffixed]
+            return None
+        return hourly_dict.get(var)
+
+    points: list[HourlyPoint] = []
+    has_numeric = False
+    for i, ts in enumerate(times):
+        pt = HourlyPoint(
+            time=_normalize_om_time(ts, pl),
+            temp_c=_to_float(_at(col("temperature_2m"), i)),
+            apparent_temp_c=_to_float(_at(col("apparent_temperature"), i)),
+            dew_point_c=_to_float(_at(col("dew_point_2m"), i)),
+            rh_pct=_to_float(_at(col("relative_humidity_2m"), i)),
+            precip_mm=_to_float(_at(col("precipitation"), i)),
+            rain_mm=_to_float(_at(col("rain"), i)),
+            wind_kmh=_to_float(_at(col("wind_speed_10m"), i)),
+            wind_dir_deg=_to_float(_at(col("wind_direction_10m"), i)),
+            wind_gust_kmh=_to_float(_at(col("wind_gusts_10m"), i)),
+            soil_temp_0cm_c=_to_float(_at(col("soil_temperature_0cm"), i)),
+            cloud_cover_pct=_to_float(_at(col("cloud_cover"), i)),
+            cloud_low_pct=_to_float(_at(col("cloud_cover_low"), i)),
+            cloud_mid_pct=_to_float(_at(col("cloud_cover_mid"), i)),
+            cloud_high_pct=_to_float(_at(col("cloud_cover_high"), i)),
+            cape_j_kg=_to_float(_at(col("cape"), i)),
+            sunshine_sec=_to_float(_at(col("sunshine_duration"), i)),
+            freezing_level_m=_to_float(_at(col("freezing_level_height"), i)),
+            weather_code=_to_int(_at(col("weather_code"), i)),
+        )
+        if not has_numeric and any(getattr(pt, f) is not None for f in _HOURLY_VALUE_FIELDS):
+            has_numeric = True
+        points.append(pt)
+
+    return points if has_numeric else []
+
+
+def _extract_minutely(
+    minutely_dict: dict[str, Any],
+    *,
+    payload: dict[str, Any] | None = None,
+) -> list[MinutelySlot]:
+    times = minutely_dict.get("time") or []
+    if not times:
+        return []
+    pl = payload or {}
+
+    def pick(var: str, idx: int) -> Any:
+        if var in minutely_dict:
+            val = _at(minutely_dict[var], idx)
+            if val is not None:
+                return val
+        for model in ("icon_d2", "meteofrance_arome_france_hd", "italia_meteo_arpae_icon_2i"):
+            key = f"{var}_{model}"
+            if key in minutely_dict:
+                val = _at(minutely_dict[key], idx)
+                if val is not None:
+                    return val
+        return None
+
+    slots: list[MinutelySlot] = []
+    for i, ts in enumerate(times):
+        precip = _to_float(pick("precipitation", i))
+        slots.append(
+            MinutelySlot(
+                time=_normalize_om_time(ts, pl),
+                precip_mm=precip,
+                temp_c=_to_float(pick("temperature_2m", i)),
+                wind_gust_kmh=_to_float(pick("wind_gusts_10m", i)),
+                weather_code=_to_int(pick("weather_code", i)),
+            )
+        )
+    return slots
+
+
+async def fetch_short_range_lam(
+    lat: float,
+    lon: float,
+    *,
+    forecast_days: int = 3,
+    past_days: int = 0,
+    include_minutely: bool = True,
+    cache: AsyncCache | None = None,
+    client: httpx.AsyncClient | None = None,
+    timeout: float = DEFAULT_TIMEOUT,
+) -> LamForecastResult:
+    """Fetch 0-72h LAM multi-model forecast and optional 15-minute slots."""
+    cache_key = normalize_coord_key(
+        "open_meteo_lam",
+        lat,
+        lon,
+        extra=f"d{forecast_days}_p{past_days}_m{int(include_minutely)}",
+    )
+    params: dict[str, Any] = {
+        "latitude": round(lat, 4),
+        "longitude": round(lon, 4),
+        "models": ",".join(LAM_MODELS),
+        "hourly": ",".join(HOURLY_SHORT_VARS),
+        "forecast_days": forecast_days,
+        "wind_speed_unit": "kmh",
+        "timezone": "UTC",
+    }
+    if past_days > 0:
+        params["past_days"] = past_days
+    if include_minutely:
+        params["minutely_15"] = ",".join(MINUTELY_15_VARS)
+
+    payload, degraded = await _fetch_json_cached(
+        FORECAST_URL,
+        params,
+        cache_key=cache_key,
+        source="open_meteo_lam",
+        ttl_seconds=TTL_OPEN_METEO_SHORT,
+        max_stale_s=MAX_STALE_FORECAST_S,
+        cache=cache,
+        client=client,
+        timeout=timeout,
+    )
+    if payload is None:
+        return LamForecastResult(degraded=True)
+
+    hourly_dict = payload.get("hourly") or {}
+    models: dict[str, list[HourlyPoint]] = {}
+    has_suffixed = any(
+        f"temperature_2m_{m}" in hourly_dict or f"precipitation_{m}" in hourly_dict
+        for m in LAM_MODELS
+    )
+    if has_suffixed:
+        for model in LAM_MODELS:
+            pts = _extract_model_hourly(hourly_dict, model, payload=payload)
+            if pts:
+                models[model] = pts
+    else:
+        pts = _extract_model_hourly(hourly_dict, None, payload=payload)
+        if pts:
+            models[LAM_MODELS[0]] = pts
+
+    minutely_slots = _extract_minutely(payload.get("minutely_15") or {}, payload=payload)
+    return LamForecastResult(models=models, minutely_15=minutely_slots, degraded=degraded)
+
+
+async def fetch_long_range_ecmwf(
+    lat: float,
+    lon: float,
+    *,
+    forecast_days: int = 10,
+    cache: AsyncCache | None = None,
+    client: httpx.AsyncClient | None = None,
+    timeout: float = DEFAULT_TIMEOUT,
+) -> LongRangeResult:
+    """Fetch 3-10 day ECMWF IFS forecast."""
+    cache_key = normalize_coord_key(
+        "open_meteo_ecmwf",
+        lat,
+        lon,
+        extra=f"d{forecast_days}",
+    )
+    params: dict[str, Any] = {
+        "latitude": round(lat, 4),
+        "longitude": round(lon, 4),
+        "models": ECMWF_MODEL,
+        "daily": ",".join(
+            (
+                "temperature_2m_min",
+                "temperature_2m_max",
+                "precipitation_sum",
+                "precipitation_probability_max",
+                "wind_speed_10m_max",
+                "wind_gusts_10m_max",
+                "weather_code",
+            )
+        ),
+        "hourly": ",".join(
+            (
+                "temperature_2m",
+                "dew_point_2m",
+                "relative_humidity_2m",
+                "precipitation",
+                "precipitation_probability",
+                "wind_speed_10m",
+                "cloud_cover",
+                "weather_code",
+            )
+        ),
+        "forecast_days": forecast_days,
+        "wind_speed_unit": "kmh",
+        "timezone": "UTC",
+    }
+
+    payload, degraded = await _fetch_json_cached(
+        FORECAST_URL,
+        params,
+        cache_key=cache_key,
+        source="open_meteo_ecmwf",
+        ttl_seconds=TTL_OPEN_METEO_LONG,
+        max_stale_s=MAX_STALE_FORECAST_S,
+        cache=cache,
+        client=client,
+        timeout=timeout,
+    )
+    if payload is None:
+        return LongRangeResult(degraded=True)
+
+    daily = payload.get("daily") or {}
+    daily_times = daily.get("time") or []
+    days: list[LongRangeDay] = []
+    for i, day_str in enumerate(daily_times):
+        t_min = _to_float(_at(daily.get("temperature_2m_min"), i))
+        t_max = _to_float(_at(daily.get("temperature_2m_max"), i))
+        p_sum = _to_float(_at(daily.get("precipitation_sum"), i))
+        if t_min is None and t_max is None and p_sum is None:
+            continue
+        days.append(
+            LongRangeDay(
+                date=str(day_str),
+                temp_min_c=t_min,
+                temp_max_c=t_max,
+                precip_sum_mm=p_sum,
+                precip_prob_max_pct=_to_float(_at(daily.get("precipitation_probability_max"), i)),
+                wind_max_kmh=_to_float(_at(daily.get("wind_speed_10m_max"), i)),
+                wind_gust_max_kmh=_to_float(_at(daily.get("wind_gusts_10m_max"), i)),
+                weather_code=_to_int(_at(daily.get("weather_code"), i)),
+            )
+        )
+
+    hourly_dict = payload.get("hourly") or {}
+    hourly_times = hourly_dict.get("time") or []
+    hourly = [
+        HourlyPoint(
+            time=_normalize_om_time(ts, payload),
+            temp_c=_to_float(_at(hourly_dict.get("temperature_2m"), i)),
+            dew_point_c=_to_float(_at(hourly_dict.get("dew_point_2m"), i)),
+            rh_pct=_to_float(_at(hourly_dict.get("relative_humidity_2m"), i)),
+            precip_mm=_to_float(_at(hourly_dict.get("precipitation"), i)),
+            precip_prob_pct=_to_float(_at(hourly_dict.get("precipitation_probability"), i)),
+            wind_kmh=_to_float(_at(hourly_dict.get("wind_speed_10m"), i)),
+            cloud_cover_pct=_to_float(_at(hourly_dict.get("cloud_cover"), i)),
+            weather_code=_to_int(_at(hourly_dict.get("weather_code"), i)),
+        )
+        for i, ts in enumerate(hourly_times)
+    ]
+    return LongRangeResult(days=days, hourly=hourly, degraded=degraded)
+
+
+async def fetch_pressure_levels(
+    lat: float,
+    lon: float,
+    *,
+    forecast_days: int = 3,
+    cache: AsyncCache | None = None,
+    client: httpx.AsyncClient | None = None,
+    timeout: float = DEFAULT_TIMEOUT,
+) -> list[HourlyPoint]:
+    """Fetch upper-air pressure level winds (300/500/850 hPa, m/s) for astronomy seeing."""
+    cache_key = normalize_coord_key(
+        "open_meteo_pressure",
+        lat,
+        lon,
+        extra=f"d{forecast_days}",
+    )
+    params: dict[str, Any] = {
+        "latitude": round(lat, 4),
+        "longitude": round(lon, 4),
+        "hourly": ",".join(PRESSURE_VARS),
+        "forecast_days": forecast_days,
+        "wind_speed_unit": "ms",
+        "timezone": "UTC",
+    }
+
+    payload, _ = await _fetch_json_cached(
+        FORECAST_URL,
+        params,
+        cache_key=cache_key,
+        source="open_meteo_pressure",
+        ttl_seconds=TTL_OPEN_METEO_PRESSURE,
+        max_stale_s=MAX_STALE_FORECAST_S,
+        cache=cache,
+        client=client,
+        timeout=timeout,
+    )
+    if payload is None:
+        return []
+
+    hourly = payload.get("hourly") or {}
+    times = hourly.get("time") or []
+    return [
+        HourlyPoint(
+            time=_normalize_om_time(ts, payload),
+            wind_300hpa_ms=_to_float(_at(hourly.get("wind_speed_300hPa"), i)),
+            wind_500hpa_ms=_to_float(_at(hourly.get("wind_speed_500hPa"), i)),
+            wind_850hpa_ms=_to_float(_at(hourly.get("wind_speed_850hPa"), i)),
+            wind_dir_500hpa_deg=_to_float(_at(hourly.get("wind_direction_500hPa"), i)),
+            wind_dir_850hpa_deg=_to_float(_at(hourly.get("wind_direction_850hPa"), i)),
+        )
+        for i, ts in enumerate(times)
+    ]
+
+
+async def fetch_cams_air_quality(
+    lat: float,
+    lon: float,
+    *,
+    forecast_days: int = 3,
+    cache: AsyncCache | None = None,
+    client: httpx.AsyncClient | None = None,
+    now: datetime | None = None,
+    timeout: float = DEFAULT_TIMEOUT,
+) -> CamsAirQualityResult:
+    """Fetch CAMS air quality pollutants and aerosol optical depth (AOD)."""
+    cache_key = normalize_coord_key(
+        "cams_aq",
+        lat,
+        lon,
+        extra=f"d{forecast_days}",
+    )
+    params: dict[str, Any] = {
+        "latitude": round(lat, 4),
+        "longitude": round(lon, 4),
+        "hourly": ",".join(CAMS_VARS),
+        "forecast_days": forecast_days,
+        "timezone": "UTC",
+    }
+
+    payload, degraded = await _fetch_json_cached(
+        AIR_QUALITY_URL,
+        params,
+        cache_key=cache_key,
+        source="cams_aq",
+        ttl_seconds=TTL_CAMS_AQ,
+        cache=cache,
+        client=client,
+        timeout=timeout,
+    )
+    if payload is None:
+        return CamsAirQualityResult(degraded=True)
+
+    hourly_dict = payload.get("hourly") or {}
+    times = hourly_dict.get("time") or []
+    hourly: list[HourlyPoint] = []
+    candidates: list[tuple[datetime | None, AirQualityObservation]] = []
+
+    for i, ts in enumerate(times):
+        pm25 = _to_float(_at(hourly_dict.get("pm2_5"), i))
+        pm10 = _to_float(_at(hourly_dict.get("pm10"), i))
+        no2 = _to_float(_at(hourly_dict.get("nitrogen_dioxide"), i))
+        o3 = _to_float(_at(hourly_dict.get("ozone"), i))
+        aod = _to_float(_at(hourly_dict.get("aerosol_optical_depth"), i))
+
+        ts_str = _normalize_om_time(ts, payload)
+        hourly.append(HourlyPoint(time=ts_str, pm25=pm25, aod=aod))
+        if any(v is not None for v in (pm25, pm10, no2, o3, aod)):
+            obs = AirQualityObservation(
+                observed_at=ts_str,
+                pm25=pm25,
+                pm10=pm10,
+                no2=no2,
+                o3=o3,
+                aod=aod,
+                src="cams",
+            )
+            candidates.append((_parse_iso_utc(ts_str), obs))
+
+    current: AirQualityObservation | None = None
+    if candidates:
+        now_dt = _normalize_utc(now)
+        best_obs = min(
+            candidates,
+            key=lambda item: (
+                abs((item[0] - now_dt).total_seconds()) if item[0] is not None else float("inf")
+            ),
+        )
+        current = best_obs[1]
+
+    return CamsAirQualityResult(current=current, hourly=hourly, degraded=degraded)
+
+
+async def geocode_lombardia(
+    query: str,
+    *,
+    cache: AsyncCache | None = None,
+    client: httpx.AsyncClient | None = None,
+    timeout: float = DEFAULT_TIMEOUT,
+) -> Coordinates | None:
+    """Resolve an Italian municipality name via Open-Meteo Geocoding, preferring Lombardia."""
+    cleaned = query.strip()
+    if not cleaned:
+        return None
+
+    cache_key = f"geocode:{cleaned.lower()}"
+    params = {
+        "name": cleaned,
+        "count": 10,
+        "language": "it",
+        "format": "json",
+        "countryCode": "IT",
+    }
+    payload, _ = await _fetch_json_cached(
+        GEOCODING_URL,
+        params,
+        cache_key=cache_key,
+        source="open_meteo_geocode",
+        ttl_seconds=TTL_GEOCODING,
+        max_stale_s=MAX_STALE_FORECAST_S,
+        cache=cache,
+        client=client,
+        timeout=timeout,
+    )
+    if payload is None:
+        return None
+
+    results = payload.get("results")
+    if not isinstance(results, list) or not results:
+        return None
+
+    chosen = next(
+        (
+            r
+            for r in results
+            if isinstance(r, dict) and "lombard" in str(r.get("admin1") or "").lower()
+        ),
+        results[0] if isinstance(results[0], dict) else None,
+    )
+    if chosen is None:
+        return None
+
+    lat = _to_float(chosen.get("latitude"))
+    lon = _to_float(chosen.get("longitude"))
+    if lat is None or lon is None:
+        return None
+
+    return Coordinates(
+        lat=lat,
+        lon=lon,
+        name=str(chosen.get("name") or cleaned),
+    )

@@ -1,0 +1,9 @@
+{
+  "date": "2026-12-06T13:43:59.016Z",
+  "today": {
+    "topo_json": "https://raw.githubusercontent.com/pcm-dpc/DPC-Bollettini-Criticita-Idrogeologica-Idraulica/master/files/topojson/20261206_1500_today.json"
+  },
+  "tomorrow": {
+    "topo_json": "https://raw.githubusercontent.com/pcm-dpc/DPC-Bollettini-Criticita-Idrogeologica-Idraulica/master/files/topojson/20261206_1500_tomorrow.json"
+  }
+}

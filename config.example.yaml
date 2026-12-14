@@ -1,0 +1,39 @@
+default_location: "milano_centro"
+
+aliases:
+  milano_centro:
+    lat: 45.4642
+    lon: 9.1900
+    dpc_zone: "IM-09"
+  monza:
+    lat: 45.5845
+    lon: 9.2744
+    dpc_zone: "IM-09"
+  prealpi_lago:
+    lat: 45.9800
+    lon: 9.1300
+    dpc_zone: "IM-05"
+
+routes:
+  commute_esempio:
+    origin: "monza"
+    destination: "milano_centro"
+    depart: "08:15"
+    return: "18:30"
+    # preferred_mode: "car"  # opzionale: "car" | "bike" | "walk"
+
+briefing_thresholds:
+  notify_if_bike_below: 65
+  notify_if_car_below: 75
+  notify_if_rain_mm_above: 0.3
+  notify_if_pm25_above: 35
+  notify_on_flags:
+    - "fog_risk"
+    - "black_ice"
+    - "hail_risk"
+    - "snow_risk"
+    - "dpc_alert"
+  afternoon_delta_score_drop: 20
+
+cache:
+  db_path: ".cache/padana_meteo.db"
