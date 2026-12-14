@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import math
 from datetime import UTC, datetime, timedelta, timezone
@@ -28,7 +29,7 @@ ROME_TZ = ZoneInfo("Europe/Rome")
 ARPA_CET_TZ = timezone(timedelta(hours=1))
 MAX_STATION_DISTANCE_KM = 15.0
 MAX_WEATHER_AGE_MINUTES = 240.0
-MAX_AIR_AGE_MINUTES = 36 * 60.0
+MAX_AIR_AGE_MINUTES = 54 * 60.0
 TOP_CANDIDATE_STATIONS = 5
 
 
@@ -240,16 +241,31 @@ def _build_station_candidates(
     return candidates
 
 
-def _build_sensor_where(candidates: list[tuple[float, str, str | None, dict[str, str]]]) -> str:
+def _build_sensor_where(
+    candidates: list[tuple[float, str, str | None, dict[str, str]]],
+    *,
+    allowed_metrics: frozenset[str] | None = None,
+    extra_clauses: tuple[str, ...] = (),
+) -> str:
     sensor_ids: list[str] = []
     seen: set[str] = set()
     for _, _, _, sensors in candidates:
-        for sid in sensors:
+        for sid, metric in sensors.items():
+            if allowed_metrics is not None and metric not in allowed_metrics:
+                continue
             if sid not in seen:
                 seen.add(sid)
                 sensor_ids.append(sid)
+    if not sensor_ids:
+        return ""
     formatted = [f"'{sid}'" for sid in sensor_ids]
-    return f"idsensore in ({','.join(formatted)}) AND stato in ('VA','VV')"
+    clauses = [f"idsensore in ({','.join(formatted)})", "stato in ('VA','VV')", *extra_clauses]
+    return " AND ".join(clauses)
+
+
+def _arpa_cet_cutoff_iso(now_dt: datetime, lookback_minutes: float) -> str:
+    cutoff_cet = (now_dt - timedelta(minutes=lookback_minutes)).astimezone(ARPA_CET_TZ)
+    return cutoff_cet.strftime("%Y-%m-%dT%H:%M:%S.000")
 
 
 def _index_latest_obs(
@@ -393,15 +409,22 @@ async def fetch_arpa_weather(
             lat, lon, now_dt=now_dt, cache=cache, client=client, timeout=timeout
         )
 
+    weather_cutoff = _arpa_cet_cutoff_iso(now_dt, max_age_minutes + 60.0)
     obs_rows = await _fetch_socrata_list(
         WEATHER_OBS_URL,
         cache_key=normalize_coord_key("arpa_weather_obs", lat, lon),
         source="arpa_obs",
         ttl_seconds=TTL_ARPA_OBS,
         params={
-            "$where": _build_sensor_where(top_candidates),
+            "$where": _build_sensor_where(
+                top_candidates,
+                extra_clauses=(
+                    "idoperatore in ('1','3','4')",
+                    f"data >= '{weather_cutoff}'",
+                ),
+            ),
             "$order": "data DESC",
-            "$limit": 500,
+            "$limit": 2000,
         },
         cache=cache,
         client=client,
@@ -516,20 +539,51 @@ async def fetch_arpa_air_quality(
             lat, lon, now_dt=now_dt, cache=cache, client=client, timeout=timeout
         )
 
-    obs_rows = await _fetch_socrata_list(
-        AIR_OBS_URL,
-        cache_key=normalize_coord_key("arpa_air_obs", lat, lon),
-        source="arpa_obs",
-        ttl_seconds=TTL_ARPA_OBS,
-        params={
-            "$where": _build_sensor_where(top_candidates),
-            "$order": "data DESC",
-            "$limit": 1500,
-        },
-        cache=cache,
-        client=client,
-        timeout=timeout,
+    pm_where = _build_sensor_where(
+        top_candidates,
+        allowed_metrics=frozenset({"pm25", "pm10"}),
+        extra_clauses=(f"data >= '{_arpa_cet_cutoff_iso(now_dt, max_age_minutes + 60.0)}'",),
     )
+    gas_cutoff = _arpa_cet_cutoff_iso(now_dt, min(max_age_minutes, 36 * 60.0))
+    gas_where = _build_sensor_where(
+        top_candidates,
+        allowed_metrics=frozenset({"no2", "o3"}),
+        extra_clauses=(f"data >= '{gas_cutoff}'",),
+    )
+
+    air_tasks: list[Any] = []
+    if pm_where:
+        air_tasks.append(
+            _fetch_socrata_list(
+                AIR_OBS_URL,
+                cache_key=normalize_coord_key("arpa_air_obs_pm", lat, lon),
+                source="arpa_obs",
+                ttl_seconds=TTL_ARPA_OBS,
+                params={"$where": pm_where, "$order": "data DESC", "$limit": 200},
+                cache=cache,
+                client=client,
+                timeout=timeout,
+            )
+        )
+    if gas_where:
+        air_tasks.append(
+            _fetch_socrata_list(
+                AIR_OBS_URL,
+                cache_key=normalize_coord_key("arpa_air_obs_gas", lat, lon),
+                source="arpa_obs",
+                ttl_seconds=TTL_ARPA_OBS,
+                params={"$where": gas_where, "$order": "data DESC", "$limit": 1000},
+                cache=cache,
+                client=client,
+                timeout=timeout,
+            )
+        )
+
+    air_batches = await asyncio.gather(*air_tasks) if air_tasks else []
+    obs_rows: list[dict[str, Any]] = []
+    for batch in air_batches:
+        if batch:
+            obs_rows.extend(batch)
     if not obs_rows:
         return await _fallback_air_quality(
             lat, lon, now_dt=now_dt, cache=cache, client=client, timeout=timeout

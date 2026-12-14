@@ -9,7 +9,7 @@ from pydantic import BaseModel, Field
 RadarIntensity = Literal["none", "light", "moderate", "heavy", "hail_possible"]
 AlertLevel = Literal["green", "yellow", "orange", "red", "unknown"]
 OutingProfile = Literal["trekking", "lake", "city", "bike_tour", "astronomy"]
-DataSourceOrigin = Literal["arpa", "open_meteo", "cams", "dpc", "blended", "fallback"]
+DataSourceOrigin = Literal["arpa", "metar", "open_meteo", "cams", "dpc", "blended", "fallback"]
 PollutantSourceOrigin = Literal["arpa_daily", "cams_hourly", "fallback"]
 
 
@@ -73,6 +73,11 @@ class MetarObservation(BaseModel):
     icao: str
     distance_km: float
     observed_at: str | None = None
+    temp_c: float | None = None
+    dew_point_c: float | None = None
+    wind_kmh: float | None = None
+    wind_gust_kmh: float | None = None
+    wind_dir_deg: float | None = None
     visibility_m: int | None = None
     wx_string: str | None = None
     has_fog: bool = False

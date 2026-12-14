@@ -32,6 +32,16 @@ PADANA_AIRPORTS: dict[str, tuple[float, float]] = {
 _DIR_VIS_RE = re.compile(r"\b(\d{4})(?:NE|NW|SE|SW|N|S|E|W)\b")
 
 
+def _to_float(val: Any) -> float | None:
+    if val is None or isinstance(val, bool):
+        return None
+    try:
+        num = float(val)
+    except (TypeError, ValueError):
+        return None
+    return num if num == num else None
+
+
 def _parse_statute_miles_to_m(visib: Any) -> int | None:
     if visib is None:
         return None
@@ -112,10 +122,25 @@ def _parse_metar_item(
         "BR" in wx_tokens and vis_m is not None and vis_m <= 1500
     )
 
+    raw_temp = _to_float(item.get("temp"))
+    raw_dewp = _to_float(item.get("dewp"))
+    raw_wspd_kt = _to_float(item.get("wspd"))
+    raw_wgst_kt = _to_float(item.get("wgst"))
+    raw_wdir = _to_float(item.get("wdir"))
+
     return MetarObservation(
         icao=icao,
         distance_km=round(distance_km, 2),
         observed_at=observed_at,
+        temp_c=round(raw_temp, 1) if raw_temp is not None else None,
+        dew_point_c=round(raw_dewp, 1) if raw_dewp is not None else None,
+        wind_kmh=round(raw_wspd_kt * 1.852, 1) if raw_wspd_kt is not None else None,
+        wind_gust_kmh=round(raw_wgst_kt * 1.852, 1) if raw_wgst_kt is not None else None,
+        wind_dir_deg=(
+            round(raw_wdir % 360.0, 1)
+            if raw_wdir is not None and 0.0 <= raw_wdir <= 360.0
+            else None
+        ),
         visibility_m=vis_m,
         wx_string=wx_string,
         has_fog=has_fog,

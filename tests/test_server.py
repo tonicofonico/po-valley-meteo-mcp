@@ -1530,3 +1530,98 @@ async def test_server_runtime_lifespan_reuse_and_config_hot_reload(
         assert client_c is client_a
     finally:
         await rt.shutdown()
+
+
+@respx.mock
+async def test_nowcast_uses_metar_ground_fallback_when_arpa_unavailable() -> None:
+    repo_root = Path(__file__).resolve().parents[1]
+    cfg = load_config(path=repo_root / "config.example.yaml")
+    now = datetime(2026, 12, 6, 8, 20, tzinfo=ROME_TZ)
+
+    respx.get(WEATHER_STATIONS_URL).mock(return_value=httpx.Response(503))
+    respx.get(AIR_STATIONS_URL).mock(return_value=httpx.Response(503))
+    respx.get(AIR_QUALITY_URL).mock(
+        return_value=httpx.Response(200, json=_load_fixture("cams_air_quality.json"))
+    )
+    respx.get(DPC_RADAR_LAST_URL).mock(return_value=httpx.Response(503))
+    respx.get(FORECAST_URL).mock(
+        return_value=httpx.Response(200, json=_build_3day_lam_payload("2026-12-06"))
+    )
+    respx.get(METAR_API_URL).mock(
+        return_value=httpx.Response(
+            200,
+            json=[
+                {
+                    "icaoId": "LIML",
+                    "obsTime": int(now.timestamp()) - 12 * 60,
+                    "temp": 1.0,
+                    "dewp": 1.0,
+                    "wspd": 2,
+                    "wdir": 350,
+                    "visib": "6+",
+                    "rawOb": "METAR LIML 060720Z 35002KT 9999 01/01 Q1025",
+                }
+            ],
+        )
+    )
+    _mock_dpc_alerts(green_all=True)
+
+    async with AsyncCache(":memory:") as cache:
+        nc = await run_nowcast_urban("milano_centro", config=cfg, cache=cache, now=now)
+        assert nc.status == "ok"
+        assert nc.src == "metar"
+        assert nc.temp_c == pytest.approx(1.0)
+        assert nc.rh_pct == pytest.approx(100.0)
+        assert nc.wind_kmh == pytest.approx(3.7)
+        assert "fog_risk" in nc.flags
+
+
+@respx.mock
+async def test_forecast_skips_1h_lam_stub_and_worst_alert_prefers_green_over_unknown() -> None:
+    from padana_meteo.models import DpcAlert
+    from padana_meteo.server import _worst_alert
+
+    best = _worst_alert(
+        [
+            DpcAlert(zone="IM-09", date="2026-12-06", level="green", status="ok"),
+            DpcAlert(zone="IM-09", date="2026-12-07", level="unknown", status="unknown"),
+        ]
+    )
+    assert best is not None
+    assert best.level == "green"
+
+    repo_root = Path(__file__).resolve().parents[1]
+    cfg = load_config(path=repo_root / "config.example.yaml")
+    now = datetime(2026, 12, 6, 0, 30, tzinfo=ROME_TZ)
+
+    # LAM payload has 48h + only 1 hour (00:00) on day 3 (2026-12-08) -> must fall back to ECMWF!
+    lam_stub = _build_3day_lam_payload("2026-12-06")
+    for k, arr in list(lam_stub["hourly"].items()):
+        lam_stub["hourly"][k] = arr[:49]
+
+    respx.get(FORECAST_URL, params__contains={"models": "ecmwf_ifs025"}).mock(
+        return_value=httpx.Response(200, json=_build_ecmwf_payload("2026-12-06", num_days=5))
+    )
+    respx.get(FORECAST_URL).mock(return_value=httpx.Response(200, json=lam_stub))
+    _mock_dpc_alerts(green_all=True)
+
+    async with AsyncCache(":memory:") as cache:
+        fc = await run_forecast_padana(
+            "milano_centro", horizon_days=3, config=cfg, cache=cache, now=now
+        )
+        assert len(fc.days) == 3
+        assert fc.days[2].date == "2026-12-08"
+        assert fc.days[2].t_min_c == pytest.approx(2.8)
+        assert fc.days[2].t_max_c == pytest.approx(10.2)
+
+        # Outing > today+1 skips DPC alerts -> alerts_dpc is None (never "unknown")
+        oc = await run_outing_compare(
+            ["milano_centro"],
+            "2026-12-10",
+            "2026-12-10",
+            profile="city",
+            config=cfg,
+            cache=cache,
+            now=now,
+        )
+        assert oc.candidates[0].alerts_dpc is None

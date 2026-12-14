@@ -407,12 +407,18 @@ async def fetch_long_range_ecmwf(
         "hourly": ",".join(
             (
                 "temperature_2m",
+                "apparent_temperature",
                 "dew_point_2m",
                 "relative_humidity_2m",
                 "precipitation",
                 "precipitation_probability",
                 "wind_speed_10m",
+                "wind_gusts_10m",
                 "cloud_cover",
+                "cloud_cover_low",
+                "cloud_cover_mid",
+                "cloud_cover_high",
+                "sunshine_duration",
                 "weather_code",
             )
         ),
@@ -463,12 +469,18 @@ async def fetch_long_range_ecmwf(
         HourlyPoint(
             time=_normalize_om_time(ts, payload),
             temp_c=_to_float(_at(hourly_dict.get("temperature_2m"), i)),
+            apparent_temp_c=_to_float(_at(hourly_dict.get("apparent_temperature"), i)),
             dew_point_c=_to_float(_at(hourly_dict.get("dew_point_2m"), i)),
             rh_pct=_to_float(_at(hourly_dict.get("relative_humidity_2m"), i)),
             precip_mm=_to_float(_at(hourly_dict.get("precipitation"), i)),
             precip_prob_pct=_to_float(_at(hourly_dict.get("precipitation_probability"), i)),
             wind_kmh=_to_float(_at(hourly_dict.get("wind_speed_10m"), i)),
+            wind_gust_kmh=_to_float(_at(hourly_dict.get("wind_gusts_10m"), i)),
             cloud_cover_pct=_to_float(_at(hourly_dict.get("cloud_cover"), i)),
+            cloud_low_pct=_to_float(_at(hourly_dict.get("cloud_cover_low"), i)),
+            cloud_mid_pct=_to_float(_at(hourly_dict.get("cloud_cover_mid"), i)),
+            cloud_high_pct=_to_float(_at(hourly_dict.get("cloud_cover_high"), i)),
+            sunshine_sec=_to_float(_at(hourly_dict.get("sunshine_duration"), i)),
             weather_code=_to_int(_at(hourly_dict.get("weather_code"), i)),
         )
         for i, ts in enumerate(hourly_times)
@@ -530,6 +542,51 @@ async def fetch_pressure_levels(
     ]
 
 
+def _parse_cams_payload(
+    payload: dict[str, Any],
+    *,
+    degraded: bool,
+    now_dt: datetime,
+) -> CamsAirQualityResult:
+    hourly_dict = payload.get("hourly") or {}
+    times = hourly_dict.get("time") or []
+    hourly: list[HourlyPoint] = []
+    candidates: list[tuple[datetime | None, AirQualityObservation]] = []
+
+    for i, ts in enumerate(times):
+        pm25 = _to_float(_at(hourly_dict.get("pm2_5"), i))
+        pm10 = _to_float(_at(hourly_dict.get("pm10"), i))
+        no2 = _to_float(_at(hourly_dict.get("nitrogen_dioxide"), i))
+        o3 = _to_float(_at(hourly_dict.get("ozone"), i))
+        aod = _to_float(_at(hourly_dict.get("aerosol_optical_depth"), i))
+
+        ts_str = _normalize_om_time(ts, payload)
+        hourly.append(HourlyPoint(time=ts_str, pm25=pm25, aod=aod))
+        if any(v is not None for v in (pm25, pm10, no2, o3, aod)):
+            obs = AirQualityObservation(
+                observed_at=ts_str,
+                pm25=pm25,
+                pm10=pm10,
+                no2=no2,
+                o3=o3,
+                aod=aod,
+                src="cams",
+            )
+            candidates.append((_parse_iso_utc(ts_str), obs))
+
+    current: AirQualityObservation | None = None
+    if candidates:
+        best_obs = min(
+            candidates,
+            key=lambda item: (
+                abs((item[0] - now_dt).total_seconds()) if item[0] is not None else float("inf")
+            ),
+        )
+        current = best_obs[1]
+
+    return CamsAirQualityResult(current=current, hourly=hourly, degraded=degraded)
+
+
 async def fetch_cams_air_quality(
     lat: float,
     lon: float,
@@ -568,44 +625,33 @@ async def fetch_cams_air_quality(
     if payload is None:
         return CamsAirQualityResult(degraded=True)
 
-    hourly_dict = payload.get("hourly") or {}
-    times = hourly_dict.get("time") or []
-    hourly: list[HourlyPoint] = []
-    candidates: list[tuple[datetime | None, AirQualityObservation]] = []
+    now_dt = _normalize_utc(now)
+    result = _parse_cams_payload(payload, degraded=degraded, now_dt=now_dt)
 
-    for i, ts in enumerate(times):
-        pm25 = _to_float(_at(hourly_dict.get("pm2_5"), i))
-        pm10 = _to_float(_at(hourly_dict.get("pm10"), i))
-        no2 = _to_float(_at(hourly_dict.get("nitrogen_dioxide"), i))
-        o3 = _to_float(_at(hourly_dict.get("ozone"), i))
-        aod = _to_float(_at(hourly_dict.get("aerosol_optical_depth"), i))
-
-        ts_str = _normalize_om_time(ts, payload)
-        hourly.append(HourlyPoint(time=ts_str, pm25=pm25, aod=aod))
-        if any(v is not None for v in (pm25, pm10, no2, o3, aod)):
-            obs = AirQualityObservation(
-                observed_at=ts_str,
-                pm25=pm25,
-                pm10=pm10,
-                no2=no2,
-                o3=o3,
-                aod=aod,
-                src="cams",
-            )
-            candidates.append((_parse_iso_utc(ts_str), obs))
-
-    current: AirQualityObservation | None = None
-    if candidates:
-        now_dt = _normalize_utc(now)
-        best_obs = min(
-            candidates,
-            key=lambda item: (
-                abs((item[0] - now_dt).total_seconds()) if item[0] is not None else float("inf")
-            ),
+    pm25_vals = [pt.pm25 for pt in result.hourly if pt.pm25 is not None]
+    if pm25_vals and all(val <= 0.0 for val in pm25_vals):
+        logger.warning(
+            "CAMS default domain returned all-zero PM2.5 (%s); retrying with domains=cams_global",
+            cache_key,
         )
-        current = best_obs[1]
+        global_payload, global_degraded = await _fetch_json_cached(
+            AIR_QUALITY_URL,
+            {**params, "domains": "cams_global"},
+            cache_key=f"{cache_key}_global",
+            source="cams_aq",
+            ttl_seconds=TTL_CAMS_AQ,
+            cache=cache,
+            client=client,
+            timeout=timeout,
+        )
+        if global_payload is not None:
+            global_result = _parse_cams_payload(
+                global_payload, degraded=global_degraded, now_dt=now_dt
+            )
+            if any(pt.pm25 is not None and pt.pm25 > 0.0 for pt in global_result.hourly):
+                return global_result
 
-    return CamsAirQualityResult(current=current, hourly=hourly, degraded=degraded)
+    return result
 
 
 async def geocode_lombardia(

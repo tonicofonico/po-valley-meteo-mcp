@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "padana-meteo-mcp"
-version = "0.1.0"
+version = "0.1.1"
 description = "Deterministic MCP server for Pianura Padana (Lombardia) weather, commute scoring, and astronomy."
 readme = "README.md"
 requires-python = ">=3.12"

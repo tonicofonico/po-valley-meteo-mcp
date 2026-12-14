@@ -39,6 +39,7 @@ from padana_meteo.models import (
     CommuteLegSummary,
     CommuteOutput,
     Coordinates,
+    DataSourceOrigin,
     DpcAlert,
     ForecastDaySummary,
     ForecastOutput,
@@ -348,6 +349,14 @@ def _calc_dew_point_c(temp_c: float, rh_pct: float) -> float:
     return round((b * gamma) / (a - gamma), 1)
 
 
+def _calc_rh_pct(temp_c: float, dew_point_c: float) -> float:
+    a, b = 17.625, 243.04
+    es = math.exp((a * temp_c) / (b + temp_c))
+    e = math.exp((a * dew_point_c) / (b + dew_point_c))
+    rh = 100.0 * (e / es)
+    return round(max(1.0, min(100.0, rh)), 1)
+
+
 def _calc_apparent_temp_c(
     temp_c: float,
     rh_pct: float | None,
@@ -588,6 +597,14 @@ async def run_nowcast_urban(
     now_blended = blend_forecasts(now_models)
     rep_point = _select_current_point(now_blended.points, now_utc)
 
+    output_src: DataSourceOrigin = ground.src
+    output_observed_at: str | None = ground.observed_at
+    metar_age_s: float | None = None
+    if metar is not None and metar.observed_at:
+        metar_utc = _parse_iso_utc(metar.observed_at)
+        if metar_utc is not None:
+            metar_age_s = (now_utc - metar_utc).total_seconds()
+
     ground_updates: dict[str, Any] = {}
     if ground.temp_c is not None:
         new_rh = ground.rh_pct if ground.rh_pct is not None else rep_point.rh_pct
@@ -618,6 +635,37 @@ async def run_nowcast_urban(
         ground_updates["wind_gust_kmh"] = ground.wind_gust_kmh
     if ground.wind_dir_deg is not None:
         ground_updates["wind_dir_deg"] = ground.wind_dir_deg
+
+    metar_recent_60m = metar_age_s is not None and -5 * 60 <= metar_age_s <= 60 * 60
+    if (
+        ground.src != "arpa"
+        and metar is not None
+        and metar_recent_60m
+        and metar.temp_c is not None
+    ):
+        new_rh = (
+            _calc_rh_pct(metar.temp_c, metar.dew_point_c)
+            if metar.dew_point_c is not None
+            else rep_point.rh_pct
+        )
+        new_wind = metar.wind_kmh if metar.wind_kmh is not None else rep_point.wind_kmh
+        ground_updates["temp_c"] = metar.temp_c
+        if metar.dew_point_c is not None:
+            ground_updates["dew_point_c"] = metar.dew_point_c
+        if new_rh is not None:
+            ground_updates["rh_pct"] = new_rh
+        if new_wind is not None:
+            ground_updates["wind_kmh"] = new_wind
+        if metar.wind_gust_kmh is not None:
+            ground_updates["wind_gust_kmh"] = metar.wind_gust_kmh
+        if metar.wind_dir_deg is not None:
+            ground_updates["wind_dir_deg"] = metar.wind_dir_deg
+        ground_updates["apparent_temp_c"] = _calc_apparent_temp_c(
+            metar.temp_c, new_rh, new_wind
+        )
+        output_src = "metar"
+        output_observed_at = metar.observed_at
+
     if ground_updates:
         rep_point = rep_point.model_copy(update=ground_updates)
 
@@ -635,16 +683,12 @@ async def run_nowcast_urban(
         and "hail_risk" not in flags
     ):
         flags.append("hail_risk")
-    if metar is not None and metar.observed_at:
-        metar_utc = _parse_iso_utc(metar.observed_at)
-        metar_recent = (
-            metar_utc is not None and -5 * 60 <= (now_utc - metar_utc).total_seconds() <= 90 * 60
-        )
-        if metar_recent:
-            if metar.has_fog and "fog_risk" not in flags:
-                flags.append("fog_risk")
-            if (metar.has_freezing_fog or metar.has_freezing_precip) and "black_ice" not in flags:
-                flags.append("black_ice")
+    metar_recent_90m = metar_age_s is not None and -5 * 60 <= metar_age_s <= 90 * 60
+    if metar is not None and metar_recent_90m:
+        if metar.has_fog and "fog_risk" not in flags:
+            flags.append("fog_risk")
+        if (metar.has_freezing_fog or metar.has_freezing_precip) and "black_ice" not in flags:
+            flags.append("black_ice")
     if lam.degraded and "degraded" not in flags:
         flags.append("degraded")
 
@@ -674,12 +718,12 @@ async def run_nowcast_urban(
         return NowcastOutput(
             location=coords.name or loc_input,
             status="unavailable",
-            observed_at=ground.observed_at or rep_point.time,
+            observed_at=output_observed_at or rep_point.time,
             temp_c=rep_point.temp_c,
             rh_pct=rep_point.rh_pct,
             wind_kmh=rep_point.wind_kmh,
             pm25=aq.pm25,
-            src=ground.src,
+            src=output_src,
             radar=radar_field,
             rain_windows=rain_windows[:6],
             flags=flags,
@@ -699,12 +743,12 @@ async def run_nowcast_urban(
     return NowcastOutput(
         location=coords.name or loc_input,
         status="ok",
-        observed_at=ground.observed_at or rep_point.time,
+        observed_at=output_observed_at or rep_point.time,
         temp_c=rep_point.temp_c,
         rh_pct=rep_point.rh_pct,
         wind_kmh=rep_point.wind_kmh,
         pm25=aq.pm25,
-        src=ground.src,
+        src=output_src,
         radar=radar_field,
         rain_windows=rain_windows[:6],
         flags=flags,
@@ -794,7 +838,10 @@ def _worst_alert(alerts: list[DpcAlert]) -> DpcAlert | None:
         "orange": 3,
         "red": 4,
     }
-    return max(alerts, key=lambda a: rank[a.level])
+    known = [a for a in alerts if a.status == "ok" and a.level != "unknown"]
+    if known:
+        return max(known, key=lambda a: rank[a.level])
+    return alerts[0]
 
 
 async def run_commute_planner(
@@ -1370,7 +1417,7 @@ async def run_forecast_padana(
         fetch_short_range_lam(
             coords.lat,
             coords.lon,
-            forecast_days=min(3, days_clamped),
+            forecast_days=min(4, min(3, days_clamped) + 1),
             include_minutely=False,
             cache=cache,
             client=client,
@@ -1378,7 +1425,7 @@ async def run_forecast_padana(
         fetch_long_range_ecmwf(
             coords.lat,
             coords.lon,
-            forecast_days=days_clamped,
+            forecast_days=min(15, days_clamped + 1),
             cache=cache,
             client=client,
         ),
@@ -1425,37 +1472,50 @@ async def run_forecast_padana(
 
         if offset < 3:
             day_models = _slice_model_points(lam.models, day_start, day_end)
+            ec_day = ecmwf_by_date.get(d_str)
             if day_models:
                 blended = blend_forecasts(day_models)
-                hist_models = _slice_model_points(
-                    lam.models, day_start - timedelta(hours=12), day_end
-                )
-                hist_pts = blend_forecasts(hist_models).points if hist_models else blended.points
-                temps = [p.temp_c for p in blended.points if p.temp_c is not None]
-                rain_total = sum(max(p.precip_mm or 0.0, p.rain_mm or 0.0) for p in blended.points)
-                slots, day_flags = _summarize_slots_for_day(blended.points, history_points=hist_pts)
-                if blended.divergence_note:
-                    divergence_notes.append(f"{d_str}: {blended.divergence_note}")
-                ec_day = ecmwf_by_date.get(d_str)
-                show_conf = blended.confidence < 1.0
-                day_summaries.append(
-                    ForecastDaySummary(
-                        date=d_str,
-                        t_min_c=min(temps) if temps else (ec_day.temp_min_c if ec_day else None),
-                        t_max_c=max(temps) if temps else (ec_day.temp_max_c if ec_day else None),
-                        rain_mm=rain_total,
-                        rain_prob_pct=(
-                            int(round(ec_day.precip_prob_max_pct))
-                            if ec_day and ec_day.precip_prob_max_pct is not None
-                            else None
-                        ),
-                        slots=slots if days_clamped <= 5 else [],
-                        flags=day_flags,
-                        confidence=blended.confidence if show_conf else None,
-                        models_count=len(blended.models_used) if show_conf else None,
+                if len(blended.points) >= 18 or ec_day is None:
+                    hist_models = _slice_model_points(
+                        lam.models, day_start - timedelta(hours=12), day_end
                     )
-                )
-                continue
+                    hist_pts = (
+                        blend_forecasts(hist_models).points if hist_models else blended.points
+                    )
+                    temps = [p.temp_c for p in blended.points if p.temp_c is not None]
+                    rain_total = sum(
+                        max(p.precip_mm or 0.0, p.rain_mm or 0.0) for p in blended.points
+                    )
+                    slots, day_flags = _summarize_slots_for_day(
+                        blended.points, history_points=hist_pts
+                    )
+                    if blended.divergence_note:
+                        divergence_notes.append(f"{d_str}: {blended.divergence_note}")
+                    show_conf = blended.confidence < 1.0
+                    t_min_val = (
+                        min(temps) if temps else (ec_day.temp_min_c if ec_day else None)
+                    )
+                    t_max_val = (
+                        max(temps) if temps else (ec_day.temp_max_c if ec_day else None)
+                    )
+                    day_summaries.append(
+                        ForecastDaySummary(
+                            date=d_str,
+                            t_min_c=t_min_val,
+                            t_max_c=t_max_val,
+                            rain_mm=rain_total,
+                            rain_prob_pct=(
+                                int(round(ec_day.precip_prob_max_pct))
+                                if ec_day and ec_day.precip_prob_max_pct is not None
+                                else None
+                            ),
+                            slots=slots if days_clamped <= 5 else [],
+                            flags=day_flags,
+                            confidence=blended.confidence if show_conf else None,
+                            models_count=len(blended.models_used) if show_conf else None,
+                        )
+                    )
+                    continue
 
         ec_day = ecmwf_by_date.get(d_str)
         if ec_day is not None:
@@ -1500,15 +1560,19 @@ async def _evaluate_outing_candidate(
     today_d = now_rome.date()
     alert_dates = [
         d for d in (today_d, today_d + timedelta(days=1)) if start_date <= d <= end_date
-    ] or [start_date]
+    ]
 
     tasks: list[Any] = [
         fetch_short_range_lam(
-            coords.lat, coords.lon, forecast_days=min(3, days_ahead), include_minutely=False,
+            coords.lat, coords.lon, forecast_days=min(4, days_ahead + 1), include_minutely=False,
             cache=cache, client=client,
         ),
         fetch_long_range_ecmwf(
-            coords.lat, coords.lon, forecast_days=days_ahead, cache=cache, client=client
+            coords.lat,
+            coords.lon,
+            forecast_days=min(15, days_ahead + 1),
+            cache=cache,
+            client=client,
         ),
     ]
     if profile == "astronomy":

@@ -383,7 +383,10 @@ async def test_arpa_air_quality_merges_across_stations_and_cams_pm25() -> None:
     assert aq.pm25 == pytest.approx(29.0)
     assert aq.pm25_src == "arpa_daily"
     assert aq.no2 == pytest.approx(55.0)
-    assert obs_route.calls.last.request.url.params.get("$limit") == "1500"
+    limits = [c.request.url.params.get("$limit") for c in obs_route.calls]
+    wheres = [c.request.url.params.get("$where", "") for c in obs_route.calls]
+    assert set(limits) == {"200", "1000"}
+    assert all("data >=" in w for w in wheres)
 
     # If PM2.5 is absent across all ARPA stations, fill only pm25+aod from CAMS preserving ARPA NO2
     respx.reset()
@@ -1096,7 +1099,7 @@ async def test_arpa_socrata_logs_truncation_warning(caplog: pytest.LogCaptureFix
             "datastop": None,
         }
     ]
-    # Simulate hitting $limit=500 on WEATHER_OBS_URL
+    # Simulate hitting $limit=2000 on WEATHER_OBS_URL
     obs_rows = [
         {
             "idsensore": "1001",
@@ -1105,7 +1108,7 @@ async def test_arpa_socrata_logs_truncation_warning(caplog: pytest.LogCaptureFix
             "stato": "VA",
             "idoperatore": "1",
         }
-        for _ in range(500)
+        for _ in range(2000)
     ]
     respx.get(WEATHER_STATIONS_URL).mock(return_value=httpx.Response(200, json=stations))
     respx.get(WEATHER_OBS_URL).mock(return_value=httpx.Response(200, json=obs_rows))
@@ -1115,4 +1118,135 @@ async def test_arpa_socrata_logs_truncation_warning(caplog: pytest.LogCaptureFix
             45.4642, 9.1900, now=datetime(2026, 12, 6, 8, 30, tzinfo=ROME_TZ)
         )
     assert obs.src == "arpa"
-    assert any("hitting $limit=500" in rec.message for rec in caplog.records)
+    assert any("hitting $limit=2000" in rec.message for rec in caplog.records)
+
+
+@respx.mock
+async def test_metar_parses_telemetry_fields_and_ignores_vrb_wind_dir() -> None:
+    respx.get(METAR_API_URL).mock(
+        return_value=httpx.Response(
+            200,
+            json=[
+                {
+                    "icaoId": "LIML",
+                    "obsTime": 1796594400,
+                    "temp": 1.0,
+                    "dewp": 1.0,
+                    "wspd": 10,
+                    "wgst": 18,
+                    "wdir": "VRB",
+                    "visib": "6+",
+                    "rawOb": "METAR LIML 062200Z VRB10G18KT 9999 01/01 Q1025",
+                }
+            ],
+        )
+    )
+    obs = await fetch_nearest_metar(45.4642, 9.1900)
+    assert obs is not None
+    assert obs.temp_c == pytest.approx(1.0)
+    assert obs.dew_point_c == pytest.approx(1.0)
+    assert obs.wind_kmh == pytest.approx(18.5)
+    assert obs.wind_gust_kmh == pytest.approx(33.3)
+    assert obs.wind_dir_deg is None
+
+
+@respx.mock
+async def test_arpa_air_split_query_retains_48h_daily_pm25_with_hourly_no2() -> None:
+    stations = [
+        {
+            "idsensore": "6001",
+            "idstazione": "AQ_MI",
+            "nomestazione": "Milano Marche",
+            "nometiposensore": "Biossido di Azoto (NO2)",
+            "lat": "45.4680",
+            "lng": "9.1920",
+            "datastop": None,
+        },
+        {
+            "idsensore": "6002",
+            "idstazione": "AQ_MI",
+            "nomestazione": "Milano Marche",
+            "nometiposensore": "PM2.5",
+            "lat": "45.4680",
+            "lng": "9.1920",
+            "datastop": None,
+        },
+    ]
+
+    def obs_handler(request: httpx.Request) -> httpx.Response:
+        where = request.url.params.get("$where", "")
+        if "'6002'" in where:
+            return httpx.Response(
+                200,
+                json=[
+                    {
+                        "idsensore": "6002",
+                        "data": "2026-12-13T00:00:00.000",
+                        "valore": "39.0",
+                        "stato": "VA",
+                    }
+                ],
+            )
+        return httpx.Response(
+            200,
+            json=[
+                {
+                    "idsensore": "6001",
+                    "data": "2026-12-14T22:00:00.000",
+                    "valore": "61.0",
+                    "stato": "VA",
+                }
+            ],
+        )
+
+    respx.get(AIR_STATIONS_URL).mock(return_value=httpx.Response(200, json=stations))
+    respx.get(AIR_OBS_URL).mock(side_effect=obs_handler)
+
+    # 2026-12-15 00:30 CET -> 2026-12-13T00:00 CET is 48.5h old (within 54h window!)
+    now = datetime(2026, 12, 15, 0, 30, tzinfo=ROME_TZ)
+    aq = await fetch_arpa_air_quality(45.4642, 9.1900, now=now)
+    assert aq.src == "arpa"
+    assert aq.pm25 == pytest.approx(39.0)
+    assert aq.no2 == pytest.approx(61.0)
+
+
+@respx.mock
+async def test_cams_all_zero_pm25_falls_back_to_cams_global_and_ecmwf_extra_vars() -> None:
+    zero_cams = _load_fixture("cams_air_quality.json")
+    zero_cams["hourly"]["pm2_5"] = [0.0] * len(zero_cams["hourly"]["time"])
+    global_cams = _load_fixture("cams_air_quality.json")
+    global_cams["hourly"]["pm2_5"] = [62.2] * len(global_cams["hourly"]["time"])
+
+    def cams_handler(request: httpx.Request) -> httpx.Response:
+        if request.url.params.get("domains") == "cams_global":
+            return httpx.Response(200, json=global_cams)
+        return httpx.Response(200, json=zero_cams)
+
+    respx.get(AIR_QUALITY_URL).mock(side_effect=cams_handler)
+    cams = await fetch_cams_air_quality(
+        45.4642, 9.1900, now=datetime(2026, 12, 6, 9, 10, tzinfo=ROME_TZ)
+    )
+    assert cams.current is not None
+    assert cams.current.pm25 == pytest.approx(62.2)
+
+    ecmwf_payload = _load_fixture("open_meteo_ecmwf.json")
+    ecmwf_payload["hourly"].update(
+        {
+            "apparent_temperature": [1.5, 5.2],
+            "wind_gusts_10m": [14.0, 22.0],
+            "cloud_cover_low": [15.0, 25.0],
+            "cloud_cover_mid": [10.0, 20.0],
+            "cloud_cover_high": [5.0, 30.0],
+            "sunshine_duration": [0.0, 3100.0],
+        }
+    )
+    respx.get(FORECAST_URL, params__contains={"models": "ecmwf_ifs025"}).mock(
+        return_value=httpx.Response(200, json=ecmwf_payload)
+    )
+    ecmwf = await fetch_long_range_ecmwf(45.4642, 9.1900, forecast_days=5)
+    assert ecmwf.hourly[1].apparent_temp_c == pytest.approx(5.2)
+    assert ecmwf.hourly[1].wind_gust_kmh == pytest.approx(22.0)
+    assert ecmwf.hourly[1].cloud_low_pct == pytest.approx(25.0)
+    assert ecmwf.hourly[1].cloud_mid_pct == pytest.approx(20.0)
+    assert ecmwf.hourly[1].cloud_high_pct == pytest.approx(30.0)
+    assert ecmwf.hourly[1].sunshine_sec == pytest.approx(3100.0)
