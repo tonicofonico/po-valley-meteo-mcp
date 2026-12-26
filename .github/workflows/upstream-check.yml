@@ -1,0 +1,48 @@
+name: Upstream Contract Check
+
+on:
+  schedule:
+    - cron: "17 9 * * *" # Daily at 09:17 UTC (after morning ARPA batch)
+  workflow_dispatch:
+    inputs:
+      run_e2e_live:
+        description: "Also run opt-in live E2E tests (pytest -m live)"
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: true
+
+jobs:
+  self-check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: latest-known
+          require-checksums: true
+          enable-cache: true
+          python-version: "3.14"
+      - id: sync
+        run: uv sync --locked --dev
+      - name: Run strict upstream self-check (with 1 fresh-cache retry)
+        env:
+          PADANA_CONFIG: config.example.yaml
+        run: |
+          uv run --no-sync padana-meteo --self-check --strict --location milano_centro || (
+            echo "First attempt failed; retrying in 20s with fresh cache to rule out transient flake..."
+            sleep 20
+            uv run --no-sync padana-meteo --self-check --strict --location milano_centro
+          )
+      - name: Run opt-in live E2E tests
+        if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && inputs.run_e2e_live && steps.sync.outcome == 'success' }}
+        run: uv run --no-sync pytest -m live -v

@@ -5,12 +5,13 @@ from __future__ import annotations
 import json
 import logging
 import math
+import re
 import struct
 import zlib
 from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Any
-from urllib.parse import urlparse
+from urllib.parse import urlparse, urlsplit
 
 import httpx
 
@@ -83,6 +84,21 @@ def dbz_to_intensity(dbz: float | None) -> RadarIntensity:
     if dbz < 52.0:
         return "heavy"
     return "hail_possible"
+
+
+def _format_safe_error(exc: Exception) -> str:
+    """Format an error string without leaking URL query parameters (e.g. S3 signatures)."""
+    if isinstance(exc, httpx.HTTPStatusError):
+        parts = urlsplit(str(exc.request.url))
+        return f"HTTP {exc.response.status_code} on {parts.scheme}://{parts.netloc}{parts.path}"
+    if isinstance(exc, httpx.RequestError):
+        try:
+            parts = urlsplit(str(exc.request.url))
+            return f"{type(exc).__name__} on {parts.scheme}://{parts.netloc}{parts.path}"
+        except RuntimeError:
+            pass
+    sanitized = re.sub(r"\?[^\s'\"<>]+", "?<redacted>", str(exc))
+    return f"{type(exc).__name__}: {sanitized}"
 
 
 def _unavailable(observed_at: str | None = None) -> RadarSummary:
@@ -738,7 +754,7 @@ async def fetch_dpc_radar(
             )
         return summary
     except (httpx.HTTPError, ValueError) as exc:
-        logger.warning("DPC radar fetch/decode failed: %s", exc)
+        logger.warning("DPC radar fetch/decode failed: %s", _format_safe_error(exc))
         return _unavailable(observed_at)
     finally:
         if owns_client:

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import math
 import sys
 import time as time_mod
 from typing import Any
@@ -19,6 +20,8 @@ from padana_meteo.sources.dpc_alerts import fetch_dpc_alerts
 from padana_meteo.sources.dpc_radar import fetch_dpc_radar
 from padana_meteo.sources.metar import fetch_nearest_metar
 from padana_meteo.sources.open_meteo import (
+    LAM_MODELS,
+    LONG_RANGE_MODELS,
     fetch_cams_air_quality,
     fetch_long_range_global,
     fetch_short_range_lam,
@@ -38,7 +41,93 @@ def configure_logging() -> None:
     logging.getLogger("httpcore").setLevel(logging.WARNING)
 
 
-async def run_self_check(location: str | None = None) -> int:
+def _is_finite(value: Any) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+
+
+def _has_finite_any(*values: Any) -> bool:
+    return any(_is_finite(v) for v in values)
+
+
+def evaluate_self_check_strict(
+    probes: list[tuple[str, Any, float]], *, nowcast_ok: bool
+) -> list[str]:
+    """Return explicit contract violation messages for all probes under --strict mode."""
+    failures: list[str] = []
+
+    for label, val, _ms in probes:
+        if isinstance(val, Exception):
+            failures.append(f"{label}: {type(val).__name__}: {val}")
+            continue
+
+        if label == "arpa_weather":
+            if val.src != "arpa":
+                failures.append(f"arpa_weather: expected src='arpa', got {val.src!r}")
+            elif not _has_finite_any(val.temp_c, val.rh_pct, val.precip_mm):
+                failures.append("arpa_weather: missing finite temp_c, rh_pct, and precip_mm")
+        elif label == "arpa_air":
+            if val.src != "arpa":
+                failures.append(f"arpa_air: expected src='arpa', got {val.src!r}")
+            elif not _has_finite_any(val.pm25, val.pm10, val.no2, val.o3):
+                failures.append("arpa_air: missing finite pm25, pm10, no2, and o3")
+        elif label == "dpc_radar":
+            if val.status != "ok":
+                failures.append(f"dpc_radar: status={val.status!r} (expected 'ok')")
+        elif label == "dpc_alerts":
+            if val.status != "ok":
+                failures.append(f"dpc_alerts: status={val.status!r} (expected 'ok')")
+            elif val.stale:
+                failures.append("dpc_alerts: stale=True")
+        elif label == "open_meteo_lam":
+            if val.degraded:
+                failures.append("open_meteo_lam: degraded=True")
+            if not val.minutely_15:
+                failures.append("open_meteo_lam: empty minutely_15 series")
+            for model in LAM_MODELS:
+                pts = val.models.get(model)
+                if not pts or not any(_has_finite_any(p.temp_c, p.precip_mm) for p in pts):
+                    failures.append(f"open_meteo_lam: model '{model}' missing or all-null")
+        elif label == "open_meteo_global":
+            if val.degraded:
+                failures.append("open_meteo_global: degraded=True")
+            if not val.days:
+                failures.append("open_meteo_global: empty days summary")
+            for model in LONG_RANGE_MODELS:
+                daily_pts = val.daily_models.get(model)
+                if not daily_pts or not any(
+                    _has_finite_any(d.temp_min_c, d.temp_max_c, d.precip_sum_mm) for d in daily_pts
+                ):
+                    failures.append(
+                        f"open_meteo_global: daily model '{model}' missing or all-null"
+                    )
+                hourly_pts = val.hourly_models.get(model)
+                if not hourly_pts or not any(
+                    _has_finite_any(p.temp_c, p.precip_mm) for p in hourly_pts
+                ):
+                    failures.append(
+                        f"open_meteo_global: hourly model '{model}' missing or all-null"
+                    )
+        elif label == "cams_aq":
+            cur = val.current
+            if val.degraded:
+                failures.append("cams_aq: degraded=True")
+            elif cur is None:
+                failures.append("cams_aq: current=None")
+            elif not _has_finite_any(cur.pm25, cur.pm10, cur.aod):
+                failures.append("cams_aq: current missing finite pm25, pm10, and aod")
+        elif label == "metar":
+            if val is None:
+                failures.append("metar: observation is None")
+            elif not _has_finite_any(val.visibility_m, val.temp_c):
+                failures.append("metar: missing finite visibility_m and temp_c")
+
+    if not nowcast_ok:
+        failures.append("nowcast_urban: status != 'ok' or payload > 1200 bytes")
+
+    return failures
+
+
+async def run_self_check(location: str | None = None, *, strict: bool = False) -> int:
     """Run live connectivity & schema smoke checks against upstream sources."""
     cfg = load_config()
     loc_name = location.strip() if location and location.strip() else cfg.default_location
@@ -125,13 +214,15 @@ async def run_self_check(location: str | None = None) -> int:
             if isinstance(val, Exception):
                 print(f"  [ERR ] {label:<18} ({ms:6.0f} ms) -> {val}")
             elif label == "arpa_weather":
+                tag = "OK  " if val.src == "arpa" else "WARN"
                 print(
-                    f"  [OK  ] {label:<18} ({ms:6.0f} ms) -> "
+                    f"  [{tag}] {label:<18} ({ms:6.0f} ms) -> "
                     f"src={val.src}, temp={val.temp_c}, station={val.station_name}"
                 )
             elif label == "arpa_air":
+                tag = "OK  " if val.src == "arpa" else "WARN"
                 print(
-                    f"  [OK  ] {label:<18} ({ms:6.0f} ms) -> "
+                    f"  [{tag}] {label:<18} ({ms:6.0f} ms) -> "
                     f"src={val.src}, pm25={val.pm25}, pm10={val.pm10}"
                 )
             elif label == "dpc_radar":
@@ -155,10 +246,14 @@ async def run_self_check(location: str | None = None) -> int:
                 )
             elif label == "open_meteo_global":
                 ec_ok = not val.degraded and bool(val.days)
-                tag = "OK  " if ec_ok else "ERR "
+                missing_daily = [m for m in LONG_RANGE_MODELS if m not in val.daily_models]
+                missing_hourly = [m for m in LONG_RANGE_MODELS if m not in val.hourly_models]
+                missing = sorted(set(missing_daily + missing_hourly))
+                tag = "OK  " if ec_ok and not missing else ("WARN" if ec_ok else "ERR ")
+                extra = f", missing={missing}" if missing else ""
                 print(
                     f"  [{tag}] {label:<18} ({ms:6.0f} ms) -> "
-                    f"models={list(val.daily_models.keys())}, days={len(val.days)}"
+                    f"models={list(val.daily_models.keys())}, days={len(val.days)}{extra}"
                 )
             elif label == "cams_aq":
                 cams_ok = not val.degraded and val.current is not None
@@ -187,4 +282,12 @@ async def run_self_check(location: str | None = None) -> int:
             f"  [{'OK  ' if nowcast_ok else 'ERR '}] {'nowcast_urban':<18} ({nc_ms:6.0f} ms) -> "
             f"status={nowcast.status}, bytes={len(payload)}/1200"
         )
+        if strict:
+            failures = evaluate_self_check_strict(list(probes), nowcast_ok=nowcast_ok)
+            if failures:
+                print(f"STRICT CHECK FAILED ({len(failures)} issue(s)):")
+                for line in failures:
+                    print(f"  - {line}")
+                return 1
+            return 0
         return 0 if (lam_ok and nowcast_ok) else 1

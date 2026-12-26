@@ -125,6 +125,11 @@ def main(argv: list[str] | None = None) -> None:
         help="Run live upstream connectivity & payload budget diagnostics and exit.",
     )
     parser.add_argument(
+        "--strict",
+        action="store_true",
+        help="With --self-check, exit 1 if any upstream probe or global model is degraded/empty.",
+    )
+    parser.add_argument(
         "--location",
         default=None,
         help="Optional location/alias for --self-check (defaults to config default_location).",
@@ -132,5 +137,5 @@ def main(argv: list[str] | None = None) -> None:
     args = parser.parse_args(argv)
     configure_logging()
     if args.self_check:
-        raise SystemExit(asyncio.run(run_self_check(args.location)))
+        raise SystemExit(asyncio.run(run_self_check(args.location, strict=args.strict)))
     mcp.run(transport="stdio")

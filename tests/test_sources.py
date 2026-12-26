@@ -1394,3 +1394,33 @@ async def test_open_meteo_long_range_ecmwf_outage_fallback() -> None:
     assert res.days[0].temp_max_c == pytest.approx(7.5)
     assert list(res.hourly_models.keys()) == ["icon_global", "gfs_global"]
     assert res.hourly[0].temp_c == pytest.approx(7.0)
+
+
+@respx.mock
+async def test_dpc_radar_sanitizes_presigned_url_in_warning_log(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    now = datetime(2026, 12, 26, 12, 0, tzinfo=UTC)
+    ts_ms = int(now.timestamp() * 1000)
+    s3_url = (
+        "https://radar-bucket.s3.eu-south-1.amazonaws.com/vmi.tif"
+        "?X-Amz-Signature=SECRET_TOKEN_XYZ&X-Amz-Credential=FAKECRED"
+    )
+    respx.get(DPC_RADAR_LAST_URL).mock(
+        return_value=httpx.Response(200, json={"productDate": ts_ms})
+    )
+    respx.post(DPC_RADAR_DOWNLOAD_URL).mock(
+        return_value=httpx.Response(200, json={"url": s3_url})
+    )
+    respx.get(s3_url).mock(return_value=httpx.Response(403, text="Forbidden"))
+
+    with caplog.at_level("WARNING", logger="padana_meteo.sources.dpc_radar"):
+        summary = await fetch_dpc_radar(45.4642, 9.1900, now=now)
+
+    assert summary.status == "unavailable"
+    joined = "\n".join(rec.getMessage() for rec in caplog.records)
+    assert "HTTP 403" in joined
+    assert "radar-bucket.s3.eu-south-1.amazonaws.com/vmi.tif" in joined
+    assert "SECRET_TOKEN_XYZ" not in joined
+    assert "X-Amz-Signature" not in joined
+    assert "FAKECRED" not in joined
