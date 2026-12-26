@@ -10,8 +10,8 @@ import httpx
 import pytest
 import respx
 
-from padana_meteo.cli import evaluate_self_check_strict, run_self_check
-from padana_meteo.models import (
+from po_valley_meteo.cli import evaluate_self_check_strict, run_self_check
+from po_valley_meteo.models import (
     AirQualityObservation,
     DpcAlert,
     GroundObservation,
@@ -21,8 +21,8 @@ from padana_meteo.models import (
     NowcastOutput,
     RadarSummary,
 )
-from padana_meteo.server import main
-from padana_meteo.sources.open_meteo import (
+from po_valley_meteo.server import main
+from po_valley_meteo.sources.open_meteo import (
     FORECAST_URL,
     LAM_MODELS,
     LONG_RANGE_MODELS,
@@ -133,9 +133,9 @@ async def test_run_self_check_aifs_all_null_regression(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    monkeypatch.setenv("PADANA_CONFIG", str(REPO_ROOT / "config.example.yaml"))
+    monkeypatch.setenv("PO_VALLEY_CONFIG", str(REPO_ROOT / "config.example.yaml"))
     monkeypatch.setattr(
-        "padana_meteo.cli.now_utc", lambda: datetime(2026, 12, 26, 12, 0, tzinfo=UTC)
+        "po_valley_meteo.cli.now_utc", lambda: datetime(2026, 12, 26, 12, 0, tzinfo=UTC)
     )
 
     async def _fake_arpa_weather(*args: Any, **kwargs: Any) -> GroundObservation:
@@ -168,14 +168,14 @@ async def test_run_self_check_aifs_all_null_regression(
     async def _fake_nowcast(*args: Any, **kwargs: Any) -> NowcastOutput:
         return NowcastOutput(status="ok", location="milano_centro")
 
-    monkeypatch.setattr("padana_meteo.cli.fetch_arpa_weather", _fake_arpa_weather)
-    monkeypatch.setattr("padana_meteo.cli.fetch_arpa_air_quality", _fake_arpa_air)
-    monkeypatch.setattr("padana_meteo.cli.fetch_dpc_radar", _fake_radar)
-    monkeypatch.setattr("padana_meteo.cli.fetch_dpc_alerts", _fake_alerts)
-    monkeypatch.setattr("padana_meteo.cli.fetch_short_range_lam", _fake_lam)
-    monkeypatch.setattr("padana_meteo.cli.fetch_cams_air_quality", _fake_cams)
-    monkeypatch.setattr("padana_meteo.cli.fetch_nearest_metar", _fake_metar)
-    monkeypatch.setattr("padana_meteo.cli.run_nowcast_urban", _fake_nowcast)
+    monkeypatch.setattr("po_valley_meteo.cli.fetch_arpa_weather", _fake_arpa_weather)
+    monkeypatch.setattr("po_valley_meteo.cli.fetch_arpa_air_quality", _fake_arpa_air)
+    monkeypatch.setattr("po_valley_meteo.cli.fetch_dpc_radar", _fake_radar)
+    monkeypatch.setattr("po_valley_meteo.cli.fetch_dpc_alerts", _fake_alerts)
+    monkeypatch.setattr("po_valley_meteo.cli.fetch_short_range_lam", _fake_lam)
+    monkeypatch.setattr("po_valley_meteo.cli.fetch_cams_air_quality", _fake_cams)
+    monkeypatch.setattr("po_valley_meteo.cli.fetch_nearest_metar", _fake_metar)
+    monkeypatch.setattr("po_valley_meteo.cli.run_nowcast_urban", _fake_nowcast)
 
     payload: dict[str, Any] = {
         "latitude": 45.46,
@@ -226,7 +226,7 @@ def test_main_forwards_strict_flag(monkeypatch: pytest.MonkeyPatch) -> None:
         captured["strict"] = strict
         return 1 if strict else 0
 
-    monkeypatch.setattr("padana_meteo.server.run_self_check", _fake_self_check)
+    monkeypatch.setattr("po_valley_meteo.server.run_self_check", _fake_self_check)
     with pytest.raises(SystemExit) as exc_info:
         main(["--self-check", "--strict", "--location", "milano_centro"])
     assert exc_info.value.code == 1

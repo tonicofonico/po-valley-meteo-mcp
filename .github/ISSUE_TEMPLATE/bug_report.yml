@@ -1,0 +1,56 @@
+name: Bug report
+description: Report a reproducible bug in po-valley-meteo-mcp tools, CLI, or scoring engines.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for testing **po-valley-meteo-mcp**! Please redact any personal coordinates, aliases, routes, or tokens before submitting.
+
+  - type: dropdown
+    id: component
+    attributes:
+      label: Affected tool or component
+      options:
+        - nowcast_urban
+        - commute_planner
+        - forecast_multi
+        - outing_compare
+        - CLI (--self-check / --strict)
+        - Cache / Config / Packaging
+        - Other
+    validations:
+      required: true
+
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Command or MCP tool call (use public city names or config.example.yaml aliases)
+        2. Parameters passed
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected_actual
+    attributes:
+      label: Expected vs actual behavior
+      placeholder: Clearly describe what you expected and what happened instead.
+    validations:
+      required: true
+
+  - type: textarea
+    id: self_check
+    attributes:
+      label: Output of `po-valley-meteo --self-check` (optional)
+      render: text
+      placeholder: Paste redacted output here if relevant.
+
+  - type: input
+    id: environment
+    attributes:
+      label: Environment
+      placeholder: "e.g. Python 3.13, Linux / Windows / macOS, uvx or local clone, MCP client"
+    validations:
+      required: true

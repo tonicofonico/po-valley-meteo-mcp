@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from padana_meteo.engine.scoring import (
+from po_valley_meteo.engine.scoring import (
     best_daytime_window,
     score_bike,
     score_car,
@@ -10,7 +10,7 @@ from padana_meteo.engine.scoring import (
     score_walk,
     score_weekend_outdoor,
 )
-from padana_meteo.models import AirQualityObservation, DpcAlert, HourlyPoint
+from po_valley_meteo.models import AirQualityObservation, DpcAlert, HourlyPoint
 
 
 def test_score_transport_ideal_spring_commute() -> None:

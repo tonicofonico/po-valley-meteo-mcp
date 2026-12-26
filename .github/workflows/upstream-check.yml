@@ -36,12 +36,12 @@ jobs:
         run: uv sync --locked --dev
       - name: Run strict upstream self-check (with 1 fresh-cache retry)
         env:
-          PADANA_CONFIG: config.example.yaml
+          PO_VALLEY_CONFIG: config.example.yaml
         run: |
-          uv run --no-sync padana-meteo --self-check --strict --location milano_centro || (
+          uv run --no-sync po-valley-meteo --self-check --strict --location milano_centro || (
             echo "First attempt failed; retrying in 20s with fresh cache to rule out transient flake..."
             sleep 20
-            uv run --no-sync padana-meteo --self-check --strict --location milano_centro
+            uv run --no-sync po-valley-meteo --self-check --strict --location milano_centro
           )
       - name: Run opt-in live E2E tests
         if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && inputs.run_e2e_live && steps.sync.outcome == 'success' }}

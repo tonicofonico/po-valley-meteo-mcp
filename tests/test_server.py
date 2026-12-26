@@ -12,31 +12,31 @@ import httpx
 import pytest
 import respx
 
-from padana_meteo.cache import AsyncCache
-from padana_meteo.config import load_config
-from padana_meteo.formatter import compact_dict, to_compact_json
-from padana_meteo.models import ModeScore, TransportScores
-from padana_meteo.server import (
+from po_valley_meteo.cache import AsyncCache
+from po_valley_meteo.config import load_config
+from po_valley_meteo.formatter import compact_dict, to_compact_json
+from po_valley_meteo.models import ModeScore, TransportScores
+from po_valley_meteo.server import (
     mcp,
     run_commute_planner,
-    run_forecast_padana,
+    run_forecast_multi,
     run_nowcast_urban,
     run_outing_compare,
 )
-from padana_meteo.sources.arpa_lombardia import (
+from po_valley_meteo.sources.arpa_lombardia import (
     AIR_OBS_URL,
     AIR_STATIONS_URL,
     WEATHER_OBS_URL,
     WEATHER_STATIONS_URL,
 )
-from padana_meteo.sources.dpc_alerts import (
+from po_valley_meteo.sources.dpc_alerts import (
     DPC_RAW_FILES_BASE,
     DPC_ROOT_TREE_URL,
     DPC_TREE_BASE_URL,
 )
-from padana_meteo.sources.dpc_radar import DPC_RADAR_DOWNLOAD_URL, DPC_RADAR_LAST_URL
-from padana_meteo.sources.metar import METAR_API_URL
-from padana_meteo.sources.open_meteo import (
+from po_valley_meteo.sources.dpc_radar import DPC_RADAR_DOWNLOAD_URL, DPC_RADAR_LAST_URL
+from po_valley_meteo.sources.metar import METAR_API_URL
+from po_valley_meteo.sources.open_meteo import (
     AIR_QUALITY_URL,
     FORECAST_URL,
     GEOCODING_URL,
@@ -198,7 +198,7 @@ def _mock_dpc_alerts(
 async def test_mcp_tool_registry_exposes_exactly_four_tools() -> None:
     tools = await mcp.list_tools()
     names = {t.name for t in tools}
-    assert names == {"nowcast_urban", "commute_planner", "forecast_padana", "outing_compare"}
+    assert names == {"nowcast_urban", "commute_planner", "forecast_multi", "outing_compare"}
 
 
 def test_formatter_omits_empty_rounds_and_compacts_scores() -> None:
@@ -466,7 +466,7 @@ async def test_commute_planner_evening_shifts_to_tomorrow_when_not_briefing() ->
 
 
 @respx.mock
-async def test_forecast_padana_3day_and_5day_budget() -> None:
+async def test_forecast_multi_3day_and_5day_budget() -> None:
     repo_root = Path(__file__).resolve().parents[1]
     cfg = load_config(path=repo_root / "config.example.yaml")
     now = datetime(2026, 12, 6, 8, 0, tzinfo=ROME_TZ)
@@ -480,7 +480,7 @@ async def test_forecast_padana_3day_and_5day_budget() -> None:
     _mock_dpc_alerts()
 
     async with AsyncCache(":memory:") as cache:
-        f3 = await run_forecast_padana(
+        f3 = await run_forecast_multi(
             "milano_centro", horizon_days=3, config=cfg, cache=cache, now=now
         )
         f3_json = to_compact_json(f3)
@@ -491,7 +491,7 @@ async def test_forecast_padana_3day_and_5day_budget() -> None:
         assert f3.days[1].confidence is not None and f3.days[1].confidence < 0.70
         assert len(f3_json) < 1200
 
-        f5 = await run_forecast_padana(
+        f5 = await run_forecast_multi(
             "milano_centro", horizon_days=5, config=cfg, cache=cache, now=now
         )
         assert len(f5.days) == 5
@@ -499,7 +499,7 @@ async def test_forecast_padana_3day_and_5day_budget() -> None:
         assert "dpc_alert" not in f5.days[4].flags
         assert len(to_compact_json(f5)) < 1200
 
-        f10 = await run_forecast_padana(
+        f10 = await run_forecast_multi(
             "milano_centro", horizon_days=10, config=cfg, cache=cache, now=now
         )
         assert len(f10.days) == 10
@@ -709,7 +709,7 @@ async def test_commute_planner_future_leg_uses_cams_hourly_pm25() -> None:
 
 
 @respx.mock
-async def test_forecast_padana_day3_single_model_confidence() -> None:
+async def test_forecast_multi_day3_single_model_confidence() -> None:
     repo_root = Path(__file__).resolve().parents[1]
     cfg = load_config(path=repo_root / "config.example.yaml")
     now = datetime(2026, 12, 6, 8, 0, tzinfo=ROME_TZ)
@@ -731,15 +731,15 @@ async def test_forecast_padana_day3_single_model_confidence() -> None:
     _mock_dpc_alerts(green_all=True)
 
     async with AsyncCache(":memory:") as cache:
-        f3 = await run_forecast_padana(
+        f3 = await run_forecast_multi(
             "milano_centro", horizon_days=3, config=cfg, cache=cache, now=now
         )
         assert len(f3.days) == 3
         assert f3.days[2].confidence is None or f3.days[2].confidence == pytest.approx(0.70)
         # Verify confidence=0.70 directly via _slice_model_points + blend_forecasts
-        from padana_meteo.engine.blending import blend_forecasts
-        from padana_meteo.server import _slice_model_points
-        from padana_meteo.sources.open_meteo import fetch_short_range_lam
+        from po_valley_meteo.engine.blending import blend_forecasts
+        from po_valley_meteo.server import _slice_model_points
+        from po_valley_meteo.sources.open_meteo import fetch_short_range_lam
 
         lam = await fetch_short_range_lam(45.4642, 9.1900, forecast_days=3, cache=cache)
         d3_models = _slice_model_points(
@@ -1031,7 +1031,7 @@ async def test_commute_briefing_outbound_fog_does_not_mask_return_fog_and_dedupl
 async def test_dst_spring_rejected_and_autumn_disambiguated() -> None:
     from datetime import UTC as DT_UTC
 
-    from padana_meteo.server import _parse_iso_utc, _parse_time_on_date
+    from po_valley_meteo.server import _parse_iso_utc, _parse_time_on_date
 
     # Spring gap: 2026-03-29 02:30 does not exist in Europe/Rome
     with pytest.raises(ValueError, match="DST|inesistente"):
@@ -1119,7 +1119,7 @@ async def test_outing_compare_multinight_gt_3_and_lam_ecmwf_merge() -> None:
 
 
 def test_formatter_budget_guard_under_1200_chars() -> None:
-    from padana_meteo.models import (
+    from po_valley_meteo.models import (
         ForecastDaySummary,
         ForecastOutput,
         ForecastSlotSummary,
@@ -1327,7 +1327,7 @@ async def test_commute_overnight_rollover_before_now_and_7day_hard_cap() -> None
         assert overnight.return_leg.window == "02:30"
 
     # Worst-case 7-day multi-flag forecast strictly <= 1200 chars preserving critical keys
-    from padana_meteo.models import ForecastDaySummary, ForecastOutput, ForecastSlotSummary
+    from po_valley_meteo.models import ForecastDaySummary, ForecastOutput, ForecastSlotSummary
 
     f7 = ForecastOutput(
         location="milano_centro",
@@ -1479,11 +1479,11 @@ async def test_nowcast_uses_arpa_gusts_and_multiday_dpc_alerts_and_token_flag(
         assert "critical wind gusts" in nc.scores.bike.penalties
         assert nc.github_token_expired is True
 
-        # forecast_padana checks tomorrow too -> orange alert
+        # forecast_multi checks tomorrow too -> orange alert
         respx.get(FORECAST_URL, params__contains={"models": ",".join(LONG_RANGE_MODELS)}).mock(
             return_value=httpx.Response(200, json=_build_ecmwf_payload("2026-12-06", 3))
         )
-        fc = await run_forecast_padana(
+        fc = await run_forecast_multi(
             "milano_centro", horizon_days=3, config=cfg, cache=cache, now=now
         )
         assert fc.alerts_dpc == "orange"
@@ -1511,7 +1511,7 @@ async def test_server_runtime_lifespan_reuse_and_config_hot_reload(
     import os
     import time
 
-    from padana_meteo.server import _ServerRuntime
+    from po_valley_meteo.server import _ServerRuntime
 
     db1 = tmp_path / "c1.db"
     db2 = tmp_path / "c2.db"
@@ -1520,7 +1520,7 @@ async def test_server_runtime_lifespan_reuse_and_config_hot_reload(
         f'default_location: "milano_centro"\ncache:\n  db_path: "{db1.as_posix()}"\n',
         encoding="utf-8",
     )
-    monkeypatch.setenv("PADANA_CONFIG", str(cfg_file))
+    monkeypatch.setenv("PO_VALLEY_CONFIG", str(cfg_file))
 
     rt = _ServerRuntime()
     await rt.startup()
@@ -1602,8 +1602,8 @@ async def test_nowcast_uses_metar_ground_fallback_when_arpa_unavailable() -> Non
 
 @respx.mock
 async def test_forecast_skips_1h_lam_stub_and_worst_alert_prefers_green_over_unknown() -> None:
-    from padana_meteo.models import DpcAlert
-    from padana_meteo.server import _worst_alert
+    from po_valley_meteo.models import DpcAlert
+    from po_valley_meteo.server import _worst_alert
 
     best = _worst_alert(
         [
@@ -1630,7 +1630,7 @@ async def test_forecast_skips_1h_lam_stub_and_worst_alert_prefers_green_over_unk
     _mock_dpc_alerts(green_all=True)
 
     async with AsyncCache(":memory:") as cache:
-        fc = await run_forecast_padana(
+        fc = await run_forecast_multi(
             "milano_centro", horizon_days=3, config=cfg, cache=cache, now=now
         )
         assert len(fc.days) == 3
@@ -1776,7 +1776,7 @@ async def test_forecast_dpc_partial_coverage_when_tomorrow_missing() -> None:
     )
 
     async with AsyncCache(":memory:") as cache:
-        fc = await run_forecast_padana(
+        fc = await run_forecast_multi(
             "milano_centro", horizon_days=3, config=cfg, cache=cache, now=now
         )
         assert fc.alerts_dpc is None
@@ -1885,7 +1885,7 @@ def _build_global_multimodel_payload(
 
 
 @respx.mock
-async def test_forecast_padana_long_range_multimodel_confidence_and_divergence() -> None:
+async def test_forecast_multi_long_range_multimodel_confidence_and_divergence() -> None:
     repo_root = Path(__file__).resolve().parents[1]
     cfg = load_config(path=repo_root / "config.example.yaml")
     now = datetime(2026, 12, 6, 8, 0, tzinfo=ROME_TZ)
@@ -1908,7 +1908,7 @@ async def test_forecast_padana_long_range_multimodel_confidence_and_divergence()
     _mock_dpc_alerts(green_all=True)
 
     async with AsyncCache(":memory:") as cache:
-        f10 = await run_forecast_padana(
+        f10 = await run_forecast_multi(
             "milano_centro", horizon_days=10, config=cfg, cache=cache, now=now
         )
         assert len(f10.days) == 10

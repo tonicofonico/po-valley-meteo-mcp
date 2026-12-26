@@ -36,4 +36,4 @@ briefing_thresholds:
   afternoon_delta_score_drop: 20
 
 cache:
-  db_path: ".cache/padana_meteo.db"
+  db_path: ".cache/po_valley_meteo.db"

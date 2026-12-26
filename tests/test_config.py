@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from padana_meteo.config import load_config, resolve_config_path, resolve_location
+from po_valley_meteo.config import load_config, resolve_config_path, resolve_location
 
 
 def test_load_example_config() -> None:
@@ -19,7 +19,7 @@ def test_load_example_config() -> None:
     assert "commute_esempio" in cfg.routes
     assert cfg.routes["commute_esempio"].return_time == "18:30"
     assert cfg.briefing_thresholds.notify_if_bike_below == 65
-    assert cfg.cache.db_path == str((repo_root / ".cache/padana_meteo.db").resolve())
+    assert cfg.cache.db_path == str((repo_root / ".cache/po_valley_meteo.db").resolve())
 
 
 def test_cache_db_path_resolution(tmp_path: Path) -> None:
@@ -40,7 +40,7 @@ def test_cache_db_path_resolution(tmp_path: Path) -> None:
 def test_config_precedence_local_over_example(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.delenv("PADANA_CONFIG", raising=False)
+    monkeypatch.delenv("PO_VALLEY_CONFIG", raising=False)
     example = tmp_path / "config.example.yaml"
     example.write_text("default_location: example_loc\n", encoding="utf-8")
 
@@ -60,7 +60,7 @@ def test_config_env_var_overrides_local(
     (tmp_path / "config.local.yaml").write_text("default_location: local\n", encoding="utf-8")
     env_file = tmp_path / "custom.yaml"
     env_file.write_text("default_location: from_env\n", encoding="utf-8")
-    monkeypatch.setenv("PADANA_CONFIG", str(env_file))
+    monkeypatch.setenv("PO_VALLEY_CONFIG", str(env_file))
 
     assert resolve_config_path(base_dir=tmp_path) == env_file
     cfg = load_config(base_dir=tmp_path)
@@ -93,7 +93,7 @@ def test_resolve_location_aliases_and_coords() -> None:
 def test_builtin_default_config_when_no_yaml_present(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.delenv("PADANA_CONFIG", raising=False)
+    monkeypatch.delenv("PO_VALLEY_CONFIG", raising=False)
     assert resolve_config_path(base_dir=tmp_path) is None
     cfg = load_config(base_dir=tmp_path)
     assert cfg.default_location == "milano_centro"
@@ -102,10 +102,10 @@ def test_builtin_default_config_when_no_yaml_present(
     assert ".cache" in cfg.cache.db_path
 
 
-def test_explicit_missing_padana_config_raises(
+def test_explicit_missing_po_valley_config_raises(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     missing = tmp_path / "does_not_exist.yaml"
-    monkeypatch.setenv("PADANA_CONFIG", str(missing))
+    monkeypatch.setenv("PO_VALLEY_CONFIG", str(missing))
     with pytest.raises(FileNotFoundError):
         load_config(base_dir=tmp_path)

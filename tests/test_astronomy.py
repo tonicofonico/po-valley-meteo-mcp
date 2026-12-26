@@ -7,8 +7,8 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from padana_meteo.engine.astronomy import astronomical_darkness_window, evaluate_astronomy
-from padana_meteo.models import HourlyPoint
+from po_valley_meteo.engine.astronomy import astronomical_darkness_window, evaluate_astronomy
+from po_valley_meteo.models import HourlyPoint
 
 ROME_TZ = ZoneInfo("Europe/Rome")
 

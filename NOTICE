@@ -1,6 +1,6 @@
 # NOTICE — Third-Party Data Sources & Attributions
 
-The **source code** of `padana-meteo-mcp` is licensed under the **MIT License** (see [LICENSE](LICENSE)).
+The **source code** of `po-valley-meteo-mcp` is licensed under the **MIT License** (see [LICENSE](LICENSE)).
 
 The **weather, air quality, radar, and alert data** retrieved at runtime (and any sample shapes mirrored in documentation) remain subject to their respective upstream licenses and terms of use. This project does **not** relicense upstream data under MIT.
 
@@ -42,4 +42,4 @@ The **weather, air quality, radar, and alert data** retrieved at runtime (and an
 
 ## Meteorological Disclaimer
 
-`padana-meteo-mcp` provides deterministic **heuristic** mobility scores, microclimate flags, and astronomy indices for informational purposes only. These rules are **not** statistically calibrated safety predictions and do **not** replace official weather warnings (e.g., [allertaLOM](https://www.allertalom.regione.lombardia.it/homepage) or DPC bulletins). Never rely on this tool alone for safety-critical travel or outdoor decisions.
+`po-valley-meteo-mcp` provides deterministic **heuristic** mobility scores, microclimate flags, and astronomy indices for informational purposes only. These rules are **not** statistically calibrated safety predictions and do **not** replace official weather warnings (e.g., [allertaLOM](https://www.allertalom.regione.lombardia.it/homepage) or DPC bulletins). Never rely on this tool alone for safety-critical travel or outdoor decisions.

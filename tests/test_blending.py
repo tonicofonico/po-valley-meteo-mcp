@@ -4,11 +4,11 @@ from __future__ import annotations
 
 import pytest
 
-from padana_meteo.engine.blending import (
+from po_valley_meteo.engine.blending import (
     LONG_RANGE_MODEL_WEIGHTS,
     blend_daily_long_range,
 )
-from padana_meteo.sources.open_meteo import LongRangeDay
+from po_valley_meteo.sources.open_meteo import LongRangeDay
 
 
 def test_blend_daily_four_agreeing_models() -> None:

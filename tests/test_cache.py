@@ -7,13 +7,13 @@ from pathlib import Path
 
 import pytest
 
-from padana_meteo.cache import (
+from po_valley_meteo.cache import (
     TTL_ARPA_OBS,
     TTL_DPC_RADAR,
     AsyncCache,
     normalize_coord_key,
 )
-from padana_meteo.models import BriefingSnapshot
+from po_valley_meteo.models import BriefingSnapshot
 
 
 def test_normalize_coord_key_rounding() -> None:

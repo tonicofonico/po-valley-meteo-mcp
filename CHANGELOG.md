@@ -1,6 +1,6 @@
 # Changelog
 
-All notable changes to `padana-meteo-mcp` are documented in this file.
+All notable changes to `po-valley-meteo-mcp` are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
 
 ## [0.2.0] - 2026-12-26
@@ -8,12 +8,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 ### Added
 - **Modular architecture:** split monolithic `server.py` into `runtime.py`, `cli.py`, `tools/{common,nowcast,commute,forecast,outing}.py`, keeping `server.py` as a thin FastMCP entrypoint.
 - **Strict type checking:** added `mypy` (`src` and `tests`) to dev dependencies and GitHub Actions CI.
-- **4-model global ensemble (days 4–10):** replaced single-model ECMWF with a single-request Open-Meteo call blending `ecmwf_ifs025` (0.35), `ecmwf_aifs025_single` (0.25), `icon_global` (0.25), and `gfs_global` (0.15) with per-field weight renormalization, spread-based `confidence`, `models_count`, and `divergence_note` across `forecast_padana` and `outing_compare`.
-- **Built-in default configuration** for zero-file `uvx` execution (explicit missing `PADANA_CONFIG` still fails loudly with `FileNotFoundError`).
-- **DPC partial alert coverage indicator:** added `alerts_dpc_coverage: "partial"` on `forecast_padana` and `outing_compare` when today is known and tomorrow's bulletin is not yet issued.
+- **4-model global ensemble (days 4–10):** replaced single-model ECMWF with a single-request Open-Meteo call blending `ecmwf_ifs025` (0.35), `ecmwf_aifs025_single` (0.25), `icon_global` (0.25), and `gfs_global` (0.15) with per-field weight renormalization, spread-based `confidence`, `models_count`, and `divergence_note` across `forecast_multi` and `outing_compare`.
+- **Built-in default configuration** for zero-file `uvx` execution (explicit missing `PO_VALLEY_CONFIG` still fails loudly with `FileNotFoundError`).
+- **DPC partial alert coverage indicator:** added `alerts_dpc_coverage: "partial"` on `forecast_multi` and `outing_compare` when today is known and tomorrow's bulletin is not yet issued.
 - **Formatter truncation transparency:** added `"truncated": true` whenever the `<= 1200`-char budget guard strips fields or days.
 - **Open-Meteo endpoint & API key overrides:** optional `OPEN_METEO_API_URL`, `OPEN_METEO_AIR_QUALITY_URL`, `OPEN_METEO_GEOCODING_URL`, and `OPEN_METEO_API_KEY`.
-- **Centralized `User-Agent`** header (`padana-meteo-mcp/0.2.0`) across all `httpx` clients.
+- **Centralized `User-Agent`** header (`po-valley-meteo-mcp/0.2.0`) across all `httpx` clients.
 - **Open-source documentation:** bilingual `README.md` (EN) + `README.it.md` (IT), `NOTICE`, `SECURITY.md`, `CHANGELOG.md`, and `.mypy_cache/` in `.gitignore`.
 
 ### Changed
@@ -30,9 +30,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - Filtered ARPA weather queries server-side (`idoperatore in ('1','3','4')`, cutoff window, `$limit=2000`).
 - Added live METAR ground fallback (`temp_c`, `dew_point_c`, wind) when ARPA weather is unavailable or stale.
 - Added automatic `cams_europe == 0.0 -> cams_global` fallback and extra ECMWF hourly variables.
-- Fixed UTC day-boundary truncation on day 3 / missing day 7 in `forecast_padana` and false `"alerts_dpc": "unknown"` when valid alerts exist.
+- Fixed UTC day-boundary truncation on day 3 / missing day 7 in `forecast_multi` and false `"alerts_dpc": "unknown"` when valid alerts exist.
 
 ## [0.1.0] - 2026-12-14
 
 ### Added
-- Initial hardened FastMCP server with 4 tools (`nowcast_urban`, `commute_planner`, `forecast_padana`, `outing_compare`), shared SQLite WAL lifespan runtime, periodic cache purge, DPC manifest/zone caching with optional `GITHUB_TOKEN`, pure-Python GeoTIFF VMI radar decoder, `--self-check` CLI, offline `pytest` suite, opt-in `live` tests, and GitHub Actions CI.
+- Initial hardened FastMCP server with 4 tools (`nowcast_urban`, `commute_planner`, `forecast_multi`, `outing_compare`), shared SQLite WAL lifespan runtime, periodic cache purge, DPC manifest/zone caching with optional `GITHUB_TOKEN`, pure-Python GeoTIFF VMI radar decoder, `--self-check` CLI, offline `pytest` suite, opt-in `live` tests, and GitHub Actions CI.

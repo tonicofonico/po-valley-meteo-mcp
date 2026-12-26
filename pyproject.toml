@@ -3,10 +3,42 @@ requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [project]
-name = "padana-meteo-mcp"
+name = "po-valley-meteo-mcp"
 version = "0.2.0"
-description = "Deterministic MCP server for Pianura Padana (Lombardia) weather, commute scoring, and astronomy."
+description = "Deterministic MCP server for Po Valley (Lombardy) weather, commute scoring, and astronomy."
 readme = "README.md"
+license = "MIT"
+authors = [{ name = "tonicofonico" }]
+keywords = [
+    "mcp",
+    "mcp-server",
+    "model-context-protocol",
+    "fastmcp",
+    "weather",
+    "meteo",
+    "italy",
+    "lombardy",
+    "po-valley",
+    "arpa-lombardia",
+    "protezione-civile",
+    "open-meteo",
+    "ecmwf",
+    "aifs",
+    "icon",
+    "air-quality",
+    "astronomy",
+]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Developers",
+    "License :: OSI Approved :: MIT License",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Topic :: Scientific/Engineering :: Atmospheric Science",
+    "Typing :: Typed",
+]
 requires-python = ">=3.12"
 dependencies = [
     "aiosqlite>=0.20",
@@ -18,8 +50,14 @@ dependencies = [
     "tzdata>=2026.6",
 ]
 
+[project.urls]
+Homepage = "https://github.com/tonicofonico/po-valley-meteo-mcp"
+Repository = "https://github.com/tonicofonico/po-valley-meteo-mcp"
+Issues = "https://github.com/tonicofonico/po-valley-meteo-mcp/issues"
+Changelog = "https://github.com/tonicofonico/po-valley-meteo-mcp/blob/main/CHANGELOG.md"
+
 [project.scripts]
-padana-meteo = "padana_meteo.server:main"
+po-valley-meteo = "po_valley_meteo.server:main"
 
 [dependency-groups]
 dev = [
@@ -32,7 +70,7 @@ dev = [
 ]
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/padana_meteo"]
+packages = ["src/po_valley_meteo"]
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"

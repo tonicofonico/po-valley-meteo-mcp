@@ -8,10 +8,10 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from padana_meteo.cache import AsyncCache
-from padana_meteo.config import load_config
-from padana_meteo.formatter import to_compact_json
-from padana_meteo.server import run_forecast_padana, run_nowcast_urban, run_outing_compare
+from po_valley_meteo.cache import AsyncCache
+from po_valley_meteo.config import load_config
+from po_valley_meteo.formatter import to_compact_json
+from po_valley_meteo.server import run_forecast_multi, run_nowcast_urban, run_outing_compare
 
 ROME_TZ = ZoneInfo("Europe/Rome")
 
@@ -29,14 +29,14 @@ async def test_live_nowcast_forecast_and_astronomy_budget() -> None:
         assert nc.status == "ok"
         assert len(to_compact_json(nc)) <= 1200
 
-        fc = await run_forecast_padana(
+        fc = await run_forecast_multi(
             "milano_centro", horizon_days=3, config=cfg, cache=cache, now=now
         )
         assert fc.status == "ok"
         assert len(fc.days) == 3
         assert len(to_compact_json(fc)) <= 1200
 
-        fc7 = await run_forecast_padana(
+        fc7 = await run_forecast_multi(
             "milano_centro", horizon_days=7, config=cfg, cache=cache, now=now
         )
         assert fc7.status == "ok"

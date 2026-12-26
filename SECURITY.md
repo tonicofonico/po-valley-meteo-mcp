@@ -2,7 +2,7 @@
 
 ## Outbound Data Flows
 
-`padana-meteo-mcp` runs locally over MCP `stdio` and sends **no telemetry**. However, resolving weather conditions requires sending **geographic coordinates** (latitude/longitude) over HTTPS to external upstream APIs:
+`po-valley-meteo-mcp` runs locally over MCP `stdio` and sends **no telemetry**. However, resolving weather conditions requires sending **geographic coordinates** (latitude/longitude) over HTTPS to external upstream APIs:
 
 | Destination | Data Sent | Purpose |
 | :--- | :--- | :--- |
@@ -17,7 +17,7 @@
 ## Local Storage
 
 - `config.local.yaml`: store private aliases/routes here only (gitignored). Restrict permissions (`chmod 600 config.local.yaml`).
-- SQLite cache (`.cache/padana_meteo.db` or configured `cache.db_path`): stores cached upstream responses and optional commute `briefing_history` (90-day retention, expired cache purged automatically).
+- SQLite cache (`.cache/po_valley_meteo.db` or configured `cache.db_path`): stores cached upstream responses and optional commute `briefing_history` (90-day retention, expired cache purged automatically).
 - Never commit `config.local.yaml`, `.env`, `*.db*`, or tokens.
 
 ## Reporting a Vulnerability

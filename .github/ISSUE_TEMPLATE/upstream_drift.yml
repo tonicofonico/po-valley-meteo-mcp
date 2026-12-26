@@ -1,0 +1,48 @@
+name: Upstream API / schema drift
+description: Report a broken or changed external weather data source (Open-Meteo, ARPA, DPC, METAR).
+labels: ["upstream"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Use this template when an external source stops returning data, returns all-null model series, changes schema, or triggers `--self-check --strict` failures.
+
+  - type: dropdown
+    id: source
+    attributes:
+      label: Upstream source
+      options:
+        - Open-Meteo LAM (ICON-2I / ICON-D2 / AROME HD)
+        - Open-Meteo Global (ECMWF IFS / AIFS / ICON Global / GFS)
+        - Open-Meteo CAMS Air Quality / Geocoding
+        - ARPA Lombardia (Socrata Open Data)
+        - DPC Criticality Bulletins (pcm-dpc)
+        - DPC Radar VMI (GeoTIFF)
+        - NOAA METAR (Aviation Weather)
+    validations:
+      required: true
+
+  - type: textarea
+    id: details
+    attributes:
+      label: Observed failure or drift
+      placeholder: Which model/field/dataset failed? Mention HTTP status or timestamp if known (redact tokens or signed URLs).
+    validations:
+      required: true
+
+  - type: textarea
+    id: strict_output
+    attributes:
+      label: Output of `po-valley-meteo --self-check --strict`
+      render: text
+      placeholder: Paste the relevant redacted lines here.
+    validations:
+      required: true
+
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Quick checks
+      options:
+        - label: Tested again after a few minutes to rule out a transient outage.
+        - label: Redacted any personal coordinates, tokens, or signed URLs.

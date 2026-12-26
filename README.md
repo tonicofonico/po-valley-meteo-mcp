@@ -1,14 +1,15 @@
 > 🇮🇹 Italian documentation: [README.it.md](README.it.md)
 
-# padana-meteo-mcp
+# po-valley-meteo-mcp
 
-[![CI](https://github.com/tonicofonico/padana-meteo-mcp/actions/workflows/ci.yml/badge.svg)](https://github.com/tonicofonico/padana-meteo-mcp/actions/workflows/ci.yml)
+[![CI](https://github.com/tonicofonico/po-valley-meteo-mcp/actions/workflows/ci.yml/badge.svg)](https://github.com/tonicofonico/po-valley-meteo-mcp/actions/workflows/ci.yml)
 ![Python 3.12+](https://img.shields.io/badge/python-3.12%2B-blue)
+![MCP stdio](https://img.shields.io/badge/MCP-stdio-7c3aed)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
 **Deterministic, decision-ready Weather MCP server for the Po Valley / Northern Italy (Lombardy).**
 
-Instead of dumping verbose raw JSON into an LLM context window, `padana-meteo-mcp` fuses official Italian observations, European/global multi-model ensembles, and local microclimate physics in Python—returning compact, schema-validated JSON (**`<= 1200` chars / < 300 tokens**) with **zero required API keys**.
+Instead of dumping verbose raw JSON into an LLM context window, `po-valley-meteo-mcp` fuses official Italian observations, European/global multi-model ensembles, and local microclimate physics in Python—returning compact, schema-validated JSON (**`<= 1200` chars / < 300 tokens**) with **zero required API keys**.
 
 > **Beta notice & disclaimer:** All microclimate flags, mobility scores (`0–100`), and astronomy indices are **uncalibrated deterministic heuristics** for informational use only. They do **not** replace official warnings from [Protezione Civile](https://www.protezionecivile.gov.it/) or [allertaLOM](https://www.allertalom.regione.lombardia.it/homepage).
 
@@ -16,7 +17,7 @@ Instead of dumping verbose raw JSON into an LLM context window, `padana-meteo-mc
 
 ## Why This Exists
 
-Most weather MCP servers are thin pass-through wrappers over a single global API. `padana-meteo-mcp` is built specifically for **daily mobility and outdoor decisions in Lombardy**:
+Most weather MCP servers are thin pass-through wrappers over a single global API. `po-valley-meteo-mcp` is built specifically for **daily mobility and outdoor decisions in Lombardy**:
 
 1. **Hyper-local Italian sources:** ARPA Lombardia Socrata sensors, DPC VMI precipitation radar (pure-Python GeoTIFF decoder, zero GDAL), official DPC criticality bulletins, and NOAA METAR surface observations.
 2. **Multi-horizon ensembles:** 3-model high-res LAM (`ICON-2I`, `ICON-D2`, `AROME HD`) for 0–72h and a 4-model global ensemble (`ECMWF IFS`, `ECMWF AIFS`, `ICON Global`, `GFS Global`) for days 4–10.
@@ -31,8 +32,31 @@ Most weather MCP servers are thin pass-through wrappers over a single global API
 | :--- | :--- | :--- |
 | `nowcast_urban` | 0–3h | Live ground observations (`ARPA → METAR → LAM`), 15-min rain slots, DPC VMI radar echoes (≤ 30 min), microclimate flags, and `bike`/`walk`/`car` scores. |
 | `commute_planner` | Outbound / Return | Two-leg (or one-way) commute evaluation with auto-date rollover, optional `preferred_mode`, and `briefing_mode` afternoon delta alerts persisted in SQLite. |
-| `forecast_padana` | 1–10 days | Days 1–3: blended LAM with 3 daily slots (`morning`/`afternoon`/`evening`, omitted on >5d requests); days 4–10: 4-model global ensemble (`IFS + AIFS + ICON + GFS`) + DPC alerts. |
+| `forecast_multi` | 1–10 days | Days 1–3: blended LAM with 3 daily slots (`morning`/`afternoon`/`evening`, omitted on >5d requests); days 4–10: 4-model global ensemble (`IFS + AIFS + ICON + GFS`) + DPC alerts. |
 | `outing_compare` | 1–3 locations | Ranks candidate destinations for `trekking`, `lake`, `city`, `bike_tour`, or `astronomy` (astronomical darkness, layered clouds, AOD, 300 hPa jet, dew risk, lunar elevation). |
+
+### Compact Output Example
+
+Instead of 5,000+ tokens of raw weather JSON, every tool enforces a hard `<= 1200`-char budget. Sample `nowcast_urban("milano_centro")` response (**~310 chars / < 95 tokens**, redacted example):
+
+```json
+{
+  "location": "milano_centro",
+  "status": "ok",
+  "temp_c": 1.6,
+  "rh_pct": 96,
+  "wind_kmh": 3.5,
+  "pm25": 26.0,
+  "src": "arpa",
+  "flags": ["fog_risk"],
+  "scores": {
+    "bike": {"score": 74, "penalties": ["fog_risk -15", "cold -11"]},
+    "walk": {"score": 82, "penalties": ["fog_risk -8", "cold -10"]},
+    "car": {"score": 78, "penalties": ["fog_risk -22"]}
+  },
+  "alerts_dpc": "green"
+}
+```
 
 ---
 
@@ -41,23 +65,23 @@ Most weather MCP servers are thin pass-through wrappers over a single global API
 Run live upstream diagnostics without cloning:
 
 ```bash
-uvx --from git+https://github.com/tonicofonico/padana-meteo-mcp padana-meteo --self-check
+uvx --from git+https://github.com/tonicofonico/po-valley-meteo-mcp po-valley-meteo --self-check
 ```
 
 Launch the MCP `stdio` server (uses built-in public sample aliases if no YAML config is present):
 
 ```bash
-uvx --from git+https://github.com/tonicofonico/padana-meteo-mcp padana-meteo
+uvx --from git+https://github.com/tonicofonico/po-valley-meteo-mcp po-valley-meteo
 ```
 
 Or install locally for development / custom configuration:
 
 ```bash
-git clone https://github.com/tonicofonico/padana-meteo-mcp.git
-cd padana-meteo-mcp
+git clone https://github.com/tonicofonico/po-valley-meteo-mcp.git
+cd po-valley-meteo-mcp
 uv sync
 cp config.example.yaml config.local.yaml
-uv run padana-meteo --self-check
+uv run po-valley-meteo --self-check
 ```
 
 ---
@@ -70,11 +94,11 @@ uv run padana-meteo --self-check
 ```json
 {
   "mcpServers": {
-    "padana_meteo": {
+    "po_valley_meteo": {
       "command": "uvx",
-      "args": ["--from", "git+https://github.com/tonicofonico/padana-meteo-mcp", "padana-meteo"],
+      "args": ["--from", "git+https://github.com/tonicofonico/po-valley-meteo-mcp", "po-valley-meteo"],
       "env": {
-        "PADANA_CONFIG": "/absolute/path/to/config.local.yaml"
+        "PO_VALLEY_CONFIG": "/absolute/path/to/config.local.yaml"
       }
     }
   }
@@ -85,11 +109,11 @@ uv run padana-meteo --self-check
 ```json
 {
   "mcpServers": {
-    "padana_meteo": {
+    "po_valley_meteo": {
       "command": "uvx",
-      "args": ["--from", "git+https://github.com/tonicofonico/padana-meteo-mcp", "padana-meteo"],
+      "args": ["--from", "git+https://github.com/tonicofonico/po-valley-meteo-mcp", "po-valley-meteo"],
       "env": {
-        "PADANA_CONFIG": "/absolute/path/to/config.local.yaml"
+        "PO_VALLEY_CONFIG": "/absolute/path/to/config.local.yaml"
       }
     }
   }
@@ -100,12 +124,12 @@ uv run padana-meteo --self-check
 ```json
 {
   "servers": {
-    "padana_meteo": {
+    "po_valley_meteo": {
       "type": "stdio",
       "command": "uvx",
-      "args": ["--from", "git+https://github.com/tonicofonico/padana-meteo-mcp", "padana-meteo"],
+      "args": ["--from", "git+https://github.com/tonicofonico/po-valley-meteo-mcp", "po-valley-meteo"],
       "env": {
-        "PADANA_CONFIG": "/absolute/path/to/config.local.yaml"
+        "PO_VALLEY_CONFIG": "/absolute/path/to/config.local.yaml"
       }
     }
   }
@@ -115,11 +139,11 @@ uv run padana-meteo --self-check
 ### Hermes Agent (`~/.hermes/config.yaml`)
 ```yaml
 mcp_servers:
-  padana_meteo:
+  po_valley_meteo:
     command: "uv"
-    args: ["--directory", "/path/to/padana-meteo-mcp", "run", "padana-meteo"]
+    args: ["--directory", "/path/to/po-valley-meteo-mcp", "run", "po-valley-meteo"]
     env:
-      PADANA_CONFIG: "/path/to/padana-meteo-mcp/config.local.yaml"
+      PO_VALLEY_CONFIG: "/path/to/po-valley-meteo-mcp/config.local.yaml"
     connect_timeout: 30
 ```
 
@@ -130,14 +154,14 @@ An optional example routing & cronjob skill file is included at [skill/SKILL.md]
 ## Configuration & Environment Variables
 
 Config resolution order:
-1. `PADANA_CONFIG` env var *(explicit missing path fails with `FileNotFoundError`)*
+1. `PO_VALLEY_CONFIG` env var *(explicit missing path fails with `FileNotFoundError`)*
 2. `./config.local.yaml` *(gitignored — keep private aliases and routes here)*
 3. `./config.example.yaml`
-4. Built-in generic defaults (`milano_centro`, `monza`, `prealpi_lago`, DB in `~/.cache/padana-meteo-mcp/padana_meteo.db`)
+4. Built-in generic defaults (`milano_centro`, `monza`, `prealpi_lago`, DB in `~/.cache/po-valley-meteo-mcp/po_valley_meteo.db`)
 
 | Variable | Optional | Purpose |
 | :--- | :---: | :--- |
-| `PADANA_CONFIG` | Yes | Absolute path to custom YAML config (`config.local.yaml`). |
+| `PO_VALLEY_CONFIG` | Yes | Absolute path to custom YAML config (`config.local.yaml`). |
 | `GITHUB_TOKEN` | Yes | Read-only PAT sent **only** to `api.github.com` to raise DPC bulletin rate limit (`60` → `5000` req/h). Falls back anonymously on HTTP `401` and sets `"github_token_expired": true`. |
 | `OPEN_METEO_API_URL` | Yes | Override forecast endpoint (commercial/self-hosted Open-Meteo). |
 | `OPEN_METEO_AIR_QUALITY_URL` | Yes | Override air quality endpoint. |
@@ -147,6 +171,14 @@ Config resolution order:
 ---
 
 ## Architecture & Data Sources
+
+```mermaid
+flowchart LR
+    S["5 Public Sources\n(ARPA · DPC Radar/Alerts\nOpen-Meteo LAM/Global · CAMS · METAR)"] --> F["Parallel Async Fetch\n+ SQLite WAL Cache"]
+    F --> E["Deterministic Engines\n(Blend · 11 Flags · Scoring · Astronomy)"]
+    E --> C["Compact JSON Guard\n(<= 1200 chars)"]
+    C --> T["4 FastMCP Tools\n(stdio)"]
+```
 
 - **Nowcasting (0–3h):** ARPA Lombardia Socrata (`647i-nhxk` weather, `nicp-bhqi` split daily PM ≤ 54h + hourly NO2/O3 ≤ 36h, Haversine 15 km) → **fresh NOAA METAR fallback** (within 20 km, ≤ 60 min when ARPA is missing or **≤ 45 min when ARPA > 90 min**) → Open-Meteo LAM; DPC VMI Radar (3-step REST + pure-Python Float32 GeoTIFF decoder, `<= 30 min` freshness); CAMS AQ/AOD with automatic `cams_europe == 0.0 → cams_global` fallback.
 - **Short-range (0–72h):** single-request LAM blend — `italia_meteo_arpae_icon_2i` (`0.45`), `icon_d2` (`0.35`), `meteofrance_arome_france_hd` (`0.20`).
@@ -187,7 +219,8 @@ See **[SECURITY.md](SECURITY.md)** for outbound coordinate data flows and local 
 uv run ruff check .
 uv run mypy src tests
 uv run pytest
-uv run padana-meteo --self-check
+uv run po-valley-meteo --self-check
+uv run po-valley-meteo --self-check --strict
 uv run pytest -m live
 ```
 

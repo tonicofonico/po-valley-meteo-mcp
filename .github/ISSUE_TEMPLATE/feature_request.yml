@@ -1,0 +1,32 @@
+name: Feature request
+description: Propose a new region/ARPA connector, outing profile, model, or MCP client enhancement.
+labels: ["enhancement"]
+body:
+  - type: dropdown
+    id: area
+    attributes:
+      label: Category
+      options:
+        - New region / ARPA data source
+        - Weather model or blending improvement
+        - Scoring / microclimate flag / astronomy
+        - MCP client integration or DX
+        - Documentation / tests
+    validations:
+      required: true
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or use case
+      placeholder: What problem would this solve for developers, commuters, hikers, or astronomers?
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution (and public data sources, if any)
+      placeholder: Link any free, open, non-API-key data sources or relevant specs.
+    validations:
+      required: true

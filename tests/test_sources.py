@@ -13,9 +13,9 @@ import httpx
 import pytest
 import respx
 
-from padana_meteo.cache import AsyncCache
-from padana_meteo.models import DpcAlert
-from padana_meteo.sources.arpa_lombardia import (
+from po_valley_meteo.cache import AsyncCache
+from po_valley_meteo.models import DpcAlert
+from po_valley_meteo.sources.arpa_lombardia import (
     AIR_OBS_URL,
     AIR_STATIONS_URL,
     WEATHER_OBS_URL,
@@ -24,14 +24,14 @@ from padana_meteo.sources.arpa_lombardia import (
     fetch_arpa_weather,
     haversine_km,
 )
-from padana_meteo.sources.dpc_alerts import (
+from po_valley_meteo.sources.dpc_alerts import (
     DPC_RAW_FILES_BASE,
     DPC_ROOT_TREE_URL,
     DPC_TREE_BASE_URL,
     fetch_dpc_alerts,
     resolve_dpc_zone,
 )
-from padana_meteo.sources.dpc_radar import (
+from po_valley_meteo.sources.dpc_radar import (
     DPC_RADAR_DOWNLOAD_URL,
     DPC_RADAR_LAST_URL,
     DPC_RADAR_ORIGIN,
@@ -40,8 +40,8 @@ from padana_meteo.sources.dpc_radar import (
     decode_vmi_geotiff,
     fetch_dpc_radar,
 )
-from padana_meteo.sources.metar import METAR_API_URL, fetch_nearest_metar
-from padana_meteo.sources.open_meteo import (
+from po_valley_meteo.sources.metar import METAR_API_URL, fetch_nearest_metar
+from po_valley_meteo.sources.open_meteo import (
     AIR_QUALITY_URL,
     FORECAST_URL,
     GEOCODING_URL,
@@ -938,7 +938,7 @@ async def test_arpa_rain_gauge_operator4_vv_and_temp_ignores_op4() -> None:
 
 
 def test_open_meteo_minutely_preserves_none() -> None:
-    from padana_meteo.sources.open_meteo import _extract_minutely
+    from po_valley_meteo.sources.open_meteo import _extract_minutely
 
     slots = _extract_minutely(
         {"time": ["2026-12-06T08:00"], "precipitation": [None]},
@@ -1015,7 +1015,7 @@ async def test_dpc_alerts_direct_geojson_expired_and_radar_stale_deflate() -> No
     # Truncated Deflate stream -> rejected cleanly
     import zlib
 
-    from padana_meteo.sources.dpc_radar import _zlib_decompress_bounded
+    from po_valley_meteo.sources.dpc_radar import _zlib_decompress_bounded
 
     full_z = zlib.compress(b"\x00" * 100)
     with pytest.raises(ValueError, match="Truncated deflate"):
@@ -1115,7 +1115,7 @@ async def test_arpa_socrata_logs_truncation_warning(caplog: pytest.LogCaptureFix
     respx.get(WEATHER_STATIONS_URL).mock(return_value=httpx.Response(200, json=stations))
     respx.get(WEATHER_OBS_URL).mock(return_value=httpx.Response(200, json=obs_rows))
 
-    with caplog.at_level(logging.WARNING, logger="padana_meteo.sources.arpa_lombardia"):
+    with caplog.at_level(logging.WARNING, logger="po_valley_meteo.sources.arpa_lombardia"):
         obs = await fetch_arpa_weather(
             45.4642, 9.1900, now=datetime(2026, 12, 6, 8, 30, tzinfo=ROME_TZ)
         )
@@ -1414,7 +1414,7 @@ async def test_dpc_radar_sanitizes_presigned_url_in_warning_log(
     )
     respx.get(s3_url).mock(return_value=httpx.Response(403, text="Forbidden"))
 
-    with caplog.at_level("WARNING", logger="padana_meteo.sources.dpc_radar"):
+    with caplog.at_level("WARNING", logger="po_valley_meteo.sources.dpc_radar"):
         summary = await fetch_dpc_radar(45.4642, 9.1900, now=now)
 
     assert summary.status == "unavailable"
