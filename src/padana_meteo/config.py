@@ -62,12 +62,36 @@ class AppConfig(BaseModel):
     cache: CacheConfig = Field(default_factory=CacheConfig)
 
 
+def default_app_config() -> AppConfig:
+    """Return built-in generic public defaults (used when running via uvx without YAML)."""
+    default_db = str((Path.home() / ".cache" / "padana-meteo-mcp" / "padana_meteo.db").resolve())
+    return AppConfig(
+        default_location="milano_centro",
+        aliases={
+            "milano_centro": LocationAlias(lat=45.4642, lon=9.1900, dpc_zone="IM-09"),
+            "monza": LocationAlias(lat=45.5845, lon=9.2744, dpc_zone="IM-09"),
+            "prealpi_lago": LocationAlias(lat=45.9800, lon=9.1300, dpc_zone="IM-05"),
+        },
+        routes={
+            "commute_esempio": RouteConfig.model_validate(
+                {
+                    "origin": "monza",
+                    "destination": "milano_centro",
+                    "depart": "08:15",
+                    "return": "18:30",
+                }
+            )
+        },
+        cache=CacheConfig(db_path=default_db),
+    )
+
+
 def resolve_config_path(
     explicit_path: str | Path | None = None,
     base_dir: Path | None = None,
-) -> Path:
+) -> Path | None:
     """Resolve configuration file path with precedence:
-    explicit_path -> PADANA_CONFIG env -> ./config.local.yaml -> ./config.example.yaml.
+    explicit_path -> PADANA_CONFIG env -> ./config.local.yaml -> ./config.example.yaml -> None.
     """
     if explicit_path is not None:
         return Path(explicit_path)
@@ -81,15 +105,21 @@ def resolve_config_path(
     if local_cfg.is_file():
         return local_cfg
 
-    return root / "config.example.yaml"
+    example_cfg = root / "config.example.yaml"
+    if example_cfg.is_file():
+        return example_cfg
+
+    return None
 
 
 def load_config(
     path: str | Path | None = None,
     base_dir: Path | None = None,
 ) -> AppConfig:
-    """Load and validate YAML configuration into AppConfig."""
+    """Load and validate YAML configuration into AppConfig (or built-in defaults)."""
     cfg_path = resolve_config_path(explicit_path=path, base_dir=base_dir)
+    if cfg_path is None:
+        return default_app_config()
     if not cfg_path.is_file():
         raise FileNotFoundError(f"Configuration file not found: {cfg_path}")
 

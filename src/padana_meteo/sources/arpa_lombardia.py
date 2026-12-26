@@ -11,8 +11,14 @@ from zoneinfo import ZoneInfo
 
 import httpx
 
+from padana_meteo import HTTP_USER_AGENT
 from padana_meteo.cache import TTL_ARPA_OBS, TTL_ARPA_STATIONS, AsyncCache, normalize_coord_key
-from padana_meteo.models import AirQualityObservation, GroundObservation, HourlyPoint
+from padana_meteo.models import (
+    AirQualityObservation,
+    GroundObservation,
+    HourlyPoint,
+    PollutantSourceOrigin,
+)
 from padana_meteo.sources.open_meteo import fetch_cams_air_quality, fetch_short_range_lam
 
 logger = logging.getLogger(__name__)
@@ -138,7 +144,7 @@ async def _fetch_socrata_list(
             return cached.value
 
     owns_client = client is None
-    http = client or httpx.AsyncClient(timeout=timeout)
+    http = client or httpx.AsyncClient(timeout=timeout, headers={"User-Agent": HTTP_USER_AGENT})
     try:
         resp = await http.get(url, params=params, timeout=timeout)
         resp.raise_for_status()
@@ -623,8 +629,8 @@ async def fetch_arpa_air_quality(
     assert chosen is not None
     chosen_id, chosen_name, chosen_dist, chosen_ts = chosen
 
-    pm25_src = "arpa_daily" if "pm25" in found_fields else None
-    pm10_src = "arpa_daily" if "pm10" in found_fields else None
+    pm25_src: PollutantSourceOrigin | None = "arpa_daily" if "pm25" in found_fields else None
+    pm10_src: PollutantSourceOrigin | None = "arpa_daily" if "pm10" in found_fields else None
     aod_val: float | None = None
 
     if "pm25" not in found_fields:

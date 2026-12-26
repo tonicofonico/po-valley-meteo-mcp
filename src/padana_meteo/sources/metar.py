@@ -10,6 +10,7 @@ from typing import Any
 
 import httpx
 
+from padana_meteo import HTTP_USER_AGENT
 from padana_meteo.cache import TTL_METAR, AsyncCache
 from padana_meteo.models import MetarObservation
 from padana_meteo.sources.arpa_lombardia import haversine_km
@@ -182,7 +183,7 @@ async def fetch_nearest_metar(
                 pass
 
     owns_client = client is None
-    http = client or httpx.AsyncClient(timeout=timeout)
+    http = client or httpx.AsyncClient(timeout=timeout, headers={"User-Agent": HTTP_USER_AGENT})
     try:
         resp = await http.get(
             METAR_API_URL,
@@ -193,17 +194,17 @@ async def fetch_nearest_metar(
         payload = resp.json()
         if not isinstance(payload, list) or not payload or not isinstance(payload[0], dict):
             return None
-        obs = _parse_metar_item(payload[0], nearest_icao, nearest_dist)
-        if obs is None:
+        parsed_obs = _parse_metar_item(payload[0], nearest_icao, nearest_dist)
+        if parsed_obs is None:
             return None
         if cache is not None:
             await cache.set(
                 cache_key,
-                obs.model_dump(),
+                parsed_obs.model_dump(),
                 source="metar",
                 ttl_seconds=TTL_METAR,
             )
-        return obs
+        return parsed_obs
     except (httpx.HTTPError, ValueError) as exc:
         logger.warning("METAR fetch failed for %s: %s", nearest_icao, exc)
         return None

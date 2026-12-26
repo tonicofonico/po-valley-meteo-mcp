@@ -36,6 +36,13 @@ async def test_live_nowcast_forecast_and_astronomy_budget() -> None:
         assert len(fc.days) == 3
         assert len(to_compact_json(fc)) <= 1200
 
+        fc7 = await run_forecast_padana(
+            "milano_centro", horizon_days=7, config=cfg, cache=cache, now=now
+        )
+        assert fc7.status == "ok"
+        assert len(fc7.days) == 7
+        assert len(to_compact_json(fc7)) <= 1200
+
         astro = await run_outing_compare(
             ["prealpi_lago"],
             today.isoformat(),

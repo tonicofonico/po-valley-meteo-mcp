@@ -1,0 +1,45 @@
+# NOTICE — Third-Party Data Sources & Attributions
+
+The **source code** of `padana-meteo-mcp` is licensed under the **MIT License** (see [LICENSE](LICENSE)).
+
+The **weather, air quality, radar, and alert data** retrieved at runtime (and any sample shapes mirrored in documentation) remain subject to their respective upstream licenses and terms of use. This project does **not** relicense upstream data under MIT.
+
+## Upstream Data Sources
+
+### 1. Open-Meteo (Forecasts, Upper-Air Levels, CAMS Air Quality, Geocoding)
+- **Attribution:** Weather data by [Open-Meteo.com](https://open-meteo.com/)
+- **Data License:** [CC BY 4.0](https://open-meteo.com/en/licence)
+- **API Terms:** The **free** public Open-Meteo endpoint is restricted to **non-commercial use** ([Terms of Service](https://open-meteo.com/en/terms)). Commercial or high-volume users must configure a paid API subscription or a self-hosted Open-Meteo instance via `OPEN_METEO_API_URL`, `OPEN_METEO_AIR_QUALITY_URL`, `OPEN_METEO_GEOCODING_URL`, and `OPEN_METEO_API_KEY`.
+- **Underlying Model Providers (credited via Open-Meteo):**
+  - ItaliaMeteo / ARPAE (`italia_meteo_arpae_icon_2i`)
+  - DWD — Deutscher Wetterdienst (`icon_d2`, `icon_global`)
+  - Météo-France (`meteofrance_arome_france_hd`)
+  - ECMWF — European Centre for Medium-Range Weather Forecasts (`ecmwf_ifs025`, `ecmwf_aifs025_single`)
+  - NOAA / NCEP (`gfs_global`)
+  - Copernicus Atmosphere Monitoring Service / CAMS (`cams_europe`, `cams_global`)
+  - GeoNames (geocoding)
+
+### 2. Regione Lombardia / ARPA Lombardia (Open Data Socrata)
+- **Source:** [Portale Open Data Regione Lombardia](https://www.dati.lombardia.it/)
+- **Datasets:**
+  - Weather sensor observations (`647i-nhxk`) & station registry (`nf78-nj6b`)
+  - Air quality sensor observations (`nicp-bhqi`) & station registry (`ib47-atvt`)
+- **Attribution:** Regione Lombardia / ARPA Lombardia. Verify the current dataset-level license on each dataset page before redistributing derived datasets.
+
+### 3. Dipartimento della Protezione Civile (DPC) — Criticality Bulletins
+- **Source:** [`pcm-dpc/DPC-Bollettini-Criticita-Idrogeologica-Idraulica`](https://github.com/pcm-dpc/DPC-Bollettini-Criticita-Idrogeologica-Idraulica)
+- **License:** [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)
+- **Attribution:** Dipartimento della Protezione Civile — Presidenza del Consiglio dei Ministri (elaborated into zone criticality summaries).
+
+### 4. Dipartimento della Protezione Civile (DPC) — Radar VMI
+- **Source:** [Piattaforma Radar-DPC](https://mappe.protezionecivile.gov.it/it/mappe-e-dashboard-rischi/piattaforma-radar/)
+- **License:** [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/)
+- **Attribution:** Dipartimento della Protezione Civile — Presidenza del Consiglio dei Ministri. Radar-DPC rasters and any redistributed adaptations remain subject to CC BY-SA 4.0, separate from this repository's MIT source code.
+
+### 5. NOAA / NWS Aviation Weather Center (METAR)
+- **Source:** [Aviation Weather Center Data API](https://aviationweather.gov/data/api/)
+- **Terms:** US Government NWS public-domain data ([Disclaimer](https://www.weather.gov/index.php/disclaimer)); third-party rights may apply to non-US airport observations if redistributed as bulk archives.
+
+## Meteorological Disclaimer
+
+`padana-meteo-mcp` provides deterministic **heuristic** mobility scores, microclimate flags, and astronomy indices for informational purposes only. These rules are **not** statistically calibrated safety predictions and do **not** replace official weather warnings (e.g., [allertaLOM](https://www.allertalom.regione.lombardia.it/homepage) or DPC bulletins). Never rely on this tool alone for safety-critical travel or outdoor decisions.

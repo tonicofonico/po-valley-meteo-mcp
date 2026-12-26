@@ -14,6 +14,7 @@ from zoneinfo import ZoneInfo
 
 import httpx
 
+from padana_meteo import HTTP_USER_AGENT
 from padana_meteo.cache import (
     MAX_STALE_FORECAST_S,
     TTL_DPC_ALERTS,
@@ -89,7 +90,7 @@ async def _github_api_get_json(
 
     base_headers = {
         "Accept": "application/vnd.github+json",
-        "User-Agent": "padana-meteo-mcp",
+        "User-Agent": HTTP_USER_AGENT,
     }
     token = os.environ.get("GITHUB_TOKEN", "").strip()
     headers = dict(base_headers)
@@ -637,7 +638,7 @@ async def resolve_dpc_zone(
 
     ref_date = target_date or datetime.now(ROME_TZ).date()
     owns_client = client is None
-    http = client or httpx.AsyncClient(timeout=timeout)
+    http = client or httpx.AsyncClient(timeout=timeout, headers={"User-Agent": HTTP_USER_AGENT})
     try:
         topo_payload, _, _ = await _fetch_latest_bulletin_topo(
             target_date=ref_date, cache=cache, http=http, timeout=timeout
@@ -700,7 +701,7 @@ async def fetch_dpc_alerts(
                 pass
 
     owns_client = client is None
-    http = client or httpx.AsyncClient(timeout=timeout)
+    http = client or httpx.AsyncClient(timeout=timeout, headers={"User-Agent": HTTP_USER_AGENT})
     try:
         topo_payload, validity_str, token_expired = await _fetch_latest_bulletin_topo(
             target_date=ref_date, cache=cache, http=http, timeout=timeout

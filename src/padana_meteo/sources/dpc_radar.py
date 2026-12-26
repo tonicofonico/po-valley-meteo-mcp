@@ -14,6 +14,7 @@ from urllib.parse import urlparse
 
 import httpx
 
+from padana_meteo import HTTP_USER_AGENT
 from padana_meteo.cache import TTL_DPC_RADAR, AsyncCache, normalize_coord_key
 from padana_meteo.models import RadarIntensity, RadarSummary
 from padana_meteo.sources.arpa_lombardia import haversine_km
@@ -23,7 +24,7 @@ logger = logging.getLogger(__name__)
 DEFAULT_TIMEOUT = 6.0
 MAX_RADAR_BYTES = 10 * 1024 * 1024               # 10 MB download cap
 MAX_STRIP_DECOMPRESSED_BYTES = 32 * 1024 * 1024  # 32 MB per-strip expansion cap
-MAX_RADAR_AGE_MINUTES = 90.0
+MAX_RADAR_AGE_MINUTES = 30.0
 
 DPC_RADAR_BASE_URL = "https://radar-api.protezionecivile.it"
 DPC_RADAR_LAST_URL = f"{DPC_RADAR_BASE_URL}/findLastProductByType?type=VMI"
@@ -580,10 +581,12 @@ def _extract_product_date(meta: Any) -> int | str | None:
     if isinstance(last_products, list) and last_products:
         first = last_products[0]
         if isinstance(first, dict) and first.get("time") is not None:
-            return first["time"]
+            val = first["time"]
+            if isinstance(val, (int, str)):
+                return val
     for key in ("time", "productDate", "lastProductTime", "utc"):
         val = meta.get(key)
-        if val is not None:
+        if isinstance(val, (int, str)):
             return val
     return None
 
@@ -679,7 +682,7 @@ async def fetch_dpc_radar(
     headers = {"Origin": DPC_RADAR_ORIGIN}
     active_decoder = decoder or decode_vmi_geotiff
     owns_client = client is None
-    http = client or httpx.AsyncClient(timeout=timeout)
+    http = client or httpx.AsyncClient(timeout=timeout, headers={"User-Agent": HTTP_USER_AGENT})
     observed_at: str | None = None
     try:
         meta_bytes, _ = await _stream_bounded_bytes(

@@ -150,6 +150,22 @@ class BlendedForecast(BaseModel):
     divergence_note: str | None = None
 
 
+class BlendedLongRangeDay(BaseModel):
+    """Multi-model blended medium/long-range daily forecast with confidence."""
+
+    date: str
+    t_min_c: float | None = None
+    t_max_c: float | None = None
+    rain_mm: float | None = None
+    rain_prob_pct: int | None = None
+    wind_max_kmh: float | None = None
+    wind_gust_max_kmh: float | None = None
+    weather_code: int | None = None
+    models_used: list[str] = Field(default_factory=list)
+    confidence: float = Field(default=1.0, ge=0.0, le=1.0)
+    divergence_note: str | None = None
+
+
 class ModeScore(BaseModel):
     """Deterministic transport or profile score."""
 
@@ -282,6 +298,7 @@ class ForecastOutput(BaseModel):
     status: Literal["ok", "unavailable"] | None = None
     days: list[ForecastDaySummary] = Field(default_factory=list)
     alerts_dpc: AlertLevel | None = None
+    alerts_dpc_coverage: Literal["partial"] | None = None
     divergence_note: str | None = None
     github_token_expired: bool | None = None
 
@@ -307,4 +324,5 @@ class OutingCompareOutput(BaseModel):
     date_start: str
     date_end: str
     candidates: list[OutingCandidate] = Field(default_factory=list)
+    alerts_dpc_coverage: Literal["partial"] | None = None
     github_token_expired: bool | None = None

@@ -6,7 +6,8 @@ import math
 from datetime import UTC, datetime
 from zoneinfo import ZoneInfo
 
-from padana_meteo.models import BlendedForecast, HourlyPoint
+from padana_meteo.models import BlendedForecast, BlendedLongRangeDay, HourlyPoint
+from padana_meteo.sources.open_meteo import LongRangeDay
 
 ROME_TZ = ZoneInfo("Europe/Rome")
 
@@ -14,6 +15,13 @@ DEFAULT_MODEL_WEIGHTS: dict[str, float] = {
     "italia_meteo_arpae_icon_2i": 0.45,
     "icon_d2": 0.35,
     "meteofrance_arome_france_hd": 0.20,
+}
+
+LONG_RANGE_MODEL_WEIGHTS: dict[str, float] = {
+    "ecmwf_ifs025": 0.35,
+    "ecmwf_aifs025_single": 0.25,
+    "icon_global": 0.25,
+    "gfs_global": 0.15,
 }
 
 _SCALAR_FIELDS: tuple[str, ...] = (
@@ -176,7 +184,8 @@ def blend_forecasts(
             if c_avg is not None:
                 kwargs[field] = c_avg
 
-        blended_precip = float(kwargs.get("precip_mm") or 0.0)
+        raw_precip = kwargs.get("precip_mm")
+        blended_precip = float(raw_precip) if isinstance(raw_precip, (int, float)) else 0.0
         best_code = _select_weather_code(entries, blended_precip)
         if best_code is not None:
             kwargs["weather_code"] = best_code
@@ -220,14 +229,116 @@ def blend_forecasts(
     if confidence < 0.65:
         reasons: list[str] = []
         if precip_spreads and max(precip_spreads) > 0.5:
-            reasons.append(f"pioggia (spread max {max(precip_spreads):.1f} mm/h)")
+            reasons.append(f"rain (max spread {max(precip_spreads):.1f} mm/h)")
         if temp_spreads and max(temp_spreads) > 2.0:
-            reasons.append(f"temperatura (spread max {max(temp_spreads):.1f} °C)")
-        detail = ", ".join(reasons) if reasons else "variabilità inter-modello"
-        divergence_note = f"Modelli divergenti su {detail}"
+            reasons.append(f"temperature (max spread {max(temp_spreads):.1f} °C)")
+        detail = ", ".join(reasons) if reasons else "inter-model variability"
+        divergence_note = f"Models diverge on {detail}"
 
     return BlendedForecast(
         points=blended_points,
+        models_used=models_used,
+        confidence=confidence,
+        divergence_note=divergence_note,
+    )
+
+
+def _select_daily_weather_code(
+    entries: list[tuple[str, LongRangeDay, float]],
+    blended_rain_mm: float,
+) -> int | None:
+    codes = [day.weather_code for _, day, _ in entries if day.weather_code is not None]
+    if not codes:
+        return None
+
+    for group, skip_on_heavy_precip in _CRITICAL_WMO_GROUPS:
+        if skip_on_heavy_precip and blended_rain_mm >= 2.0:
+            continue
+        matching = [c for c in codes if c in group]
+        if matching:
+            return max(matching)
+
+    return next(
+        (
+            day.weather_code
+            for _, day, _ in sorted(entries, key=lambda e: e[2], reverse=True)
+            if day.weather_code is not None
+        ),
+        None,
+    )
+
+
+def blend_daily_long_range(
+    models: dict[str, LongRangeDay],
+    weights: dict[str, float] | None = None,
+) -> BlendedLongRangeDay:
+    """Blend multi-model global daily forecasts with spread-based confidence."""
+    weight_map = weights or LONG_RANGE_MODEL_WEIGHTS
+    entries = [
+        (name, day, weight_map.get(name, 0.15))
+        for name, day in models.items()
+        if any(v is not None for v in (day.temp_min_c, day.temp_max_c, day.precip_sum_mm))
+    ]
+    if not entries:
+        return BlendedLongRangeDay(date="", confidence=0.0)
+
+    def _mean(attr: str) -> float | None:
+        pairs = [
+            (float(val), w)
+            for _, day, w in entries
+            if (val := getattr(day, attr)) is not None
+        ]
+        return _weighted_mean(pairs)
+
+    t_min_raw = _mean("temp_min_c")
+    t_max_raw = _mean("temp_max_c")
+    rain_raw = _mean("precip_sum_mm")
+    prob_raw = _mean("precip_prob_max_pct")
+    wind_raw = _mean("wind_max_kmh")
+    gust_raw = _mean("wind_gust_max_kmh")
+
+    blended_rain = round(rain_raw, 1) if rain_raw is not None else None
+    best_code = _select_daily_weather_code(entries, blended_rain or 0.0)
+    models_used = [name for name, _, _ in entries]
+    day_date = entries[0][1].date
+
+    if len(models_used) == 1:
+        confidence = 0.70
+        divergence_note: str | None = None
+    else:
+        p_vals = [day.precip_sum_mm for _, day, _ in entries if day.precip_sum_mm is not None]
+        tmax_vals = [day.temp_max_c for _, day, _ in entries if day.temp_max_c is not None]
+        tmin_vals = [day.temp_min_c for _, day, _ in entries if day.temp_min_c is not None]
+
+        precip_spread = max(p_vals) - min(p_vals) if len(p_vals) >= 2 else 0.0
+        tmax_spread = max(tmax_vals) - min(tmax_vals) if len(tmax_vals) >= 2 else 0.0
+        tmin_spread = max(tmin_vals) - min(tmin_vals) if len(tmin_vals) >= 2 else 0.0
+        temp_spread = max(tmax_spread, tmin_spread)
+
+        base_conf = 1.0 if len(models_used) >= 3 else 0.85
+        p_pen = min(0.55, max(0.0, (precip_spread - 2.0) * 0.035))
+        t_pen = min(0.35, max(0.0, (temp_spread - 2.0) * 0.07))
+        confidence = round(max(0.10, min(1.0, base_conf - p_pen - t_pen)), 2)
+
+        divergence_note = None
+        if confidence < 0.65:
+            reasons: list[str] = []
+            if precip_spread > 3.0:
+                reasons.append(f"rain (max spread {precip_spread:.1f} mm/day)")
+            if temp_spread > 2.5:
+                reasons.append(f"temperature (max spread {temp_spread:.1f} °C)")
+            detail = ", ".join(reasons) if reasons else "inter-model variability"
+            divergence_note = f"Models diverge on {detail}"
+
+    return BlendedLongRangeDay(
+        date=day_date,
+        t_min_c=round(t_min_raw, 1) if t_min_raw is not None else None,
+        t_max_c=round(t_max_raw, 1) if t_max_raw is not None else None,
+        rain_mm=blended_rain,
+        rain_prob_pct=int(round(prob_raw)) if prob_raw is not None else None,
+        wind_max_kmh=round(wind_raw, 1) if wind_raw is not None else None,
+        wind_gust_max_kmh=round(gust_raw, 1) if gust_raw is not None else None,
+        weather_code=best_code,
         models_used=models_used,
         confidence=confidence,
         divergence_note=divergence_note,

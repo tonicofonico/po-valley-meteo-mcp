@@ -14,12 +14,15 @@ from padana_meteo.sources.dpc_radar import (
 )
 from padana_meteo.sources.metar import PADANA_AIRPORTS, fetch_nearest_metar
 from padana_meteo.sources.open_meteo import (
+    ECMWF_MODEL,
+    LONG_RANGE_MODELS,
     CamsAirQualityResult,
     LamForecastResult,
     LongRangeDay,
     LongRangeResult,
     fetch_cams_air_quality,
     fetch_long_range_ecmwf,
+    fetch_long_range_global,
     fetch_pressure_levels,
     fetch_short_range_lam,
     geocode_lombardia,
@@ -27,6 +30,8 @@ from padana_meteo.sources.open_meteo import (
 
 __all__ = [
     "CamsAirQualityResult",
+    "ECMWF_MODEL",
+    "LONG_RANGE_MODELS",
     "LamForecastResult",
     "LongRangeDay",
     "LongRangeResult",
@@ -40,6 +45,7 @@ __all__ = [
     "fetch_dpc_alerts",
     "fetch_dpc_radar",
     "fetch_long_range_ecmwf",
+    "fetch_long_range_global",
     "fetch_nearest_metar",
     "fetch_pressure_levels",
     "fetch_short_range_lam",

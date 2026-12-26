@@ -53,7 +53,7 @@ def test_blend_forecasts_high_spread_triggers_divergence_note() -> None:
     blended = blend_forecasts(models)
     assert blended.confidence < 0.65
     assert blended.divergence_note is not None
-    assert "pioggia" in blended.divergence_note
+    assert "rain" in blended.divergence_note
 
 
 def test_padana_rules_winter_fog_and_frost_risk() -> None:

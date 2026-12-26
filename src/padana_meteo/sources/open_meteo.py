@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import os
 from datetime import UTC, datetime
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -10,6 +11,7 @@ from zoneinfo import ZoneInfo
 import httpx
 from pydantic import BaseModel, Field
 
+from padana_meteo import HTTP_USER_AGENT
 from padana_meteo.cache import (
     MAX_STALE_FORECAST_S,
     MAX_STALE_REALTIME_S,
@@ -28,6 +30,18 @@ DEFAULT_TIMEOUT = 6.0
 FORECAST_URL = "https://api.open-meteo.com/v1/forecast"
 AIR_QUALITY_URL = "https://air-quality-api.open-meteo.com/v1/air-quality"
 GEOCODING_URL = "https://geocoding-api.open-meteo.com/v1/search"
+
+
+def _resolve_om_url(env_var: str, default: str) -> str:
+    val = os.environ.get(env_var, "").strip()
+    return val if val else default
+
+
+def _inject_om_api_key(params: dict[str, Any]) -> dict[str, Any]:
+    api_key = os.environ.get("OPEN_METEO_API_KEY", "").strip()
+    if api_key:
+        return {**params, "apikey": api_key}
+    return params
 TTL_GEOCODING = 30 * 24 * 3600  # 30 days
 ROME_TZ = ZoneInfo("Europe/Rome")
 
@@ -37,6 +51,12 @@ LAM_MODELS = (
     "meteofrance_arome_france_hd",
 )
 ECMWF_MODEL = "ecmwf_ifs025"
+LONG_RANGE_MODELS: tuple[str, ...] = (
+    "ecmwf_ifs025",
+    "ecmwf_aifs025_single",
+    "icon_global",
+    "gfs_global",
+)
 
 MINUTELY_15_VARS = (
     "precipitation",
@@ -107,10 +127,12 @@ class LongRangeDay(BaseModel):
 
 
 class LongRangeResult(BaseModel):
-    """ECMWF medium/long-range result."""
+    """Multi-model global medium/long-range result (ECMWF + ICON Global + GFS)."""
 
     days: list[LongRangeDay] = Field(default_factory=list)
     hourly: list[HourlyPoint] = Field(default_factory=list)
+    daily_models: dict[str, list[LongRangeDay]] = Field(default_factory=dict)
+    hourly_models: dict[str, list[HourlyPoint]] = Field(default_factory=dict)
     degraded: bool = False
 
 
@@ -186,9 +208,9 @@ async def _fetch_json_cached(
             return cached.value, False
 
     owns_client = client is None
-    http = client or httpx.AsyncClient(timeout=timeout)
+    http = client or httpx.AsyncClient(timeout=timeout, headers={"User-Agent": HTTP_USER_AGENT})
     try:
-        resp = await http.get(url, params=params, timeout=timeout)
+        resp = await http.get(url, params=_inject_om_api_key(params), timeout=timeout)
         resp.raise_for_status()
         payload = resp.json()
         if not isinstance(payload, dict):
@@ -234,9 +256,11 @@ def _extract_model_hourly(
         if model is not None:
             suffixed = f"{var}_{model}"
             if suffixed in hourly_dict:
-                return hourly_dict[suffixed]
+                raw_col = hourly_dict[suffixed]
+                return raw_col if isinstance(raw_col, list) else None
             return None
-        return hourly_dict.get(var)
+        raw_col = hourly_dict.get(var)
+        return raw_col if isinstance(raw_col, list) else None
 
     points: list[HourlyPoint] = []
     has_numeric = False
@@ -249,6 +273,7 @@ def _extract_model_hourly(
             rh_pct=_to_float(_at(col("relative_humidity_2m"), i)),
             precip_mm=_to_float(_at(col("precipitation"), i)),
             rain_mm=_to_float(_at(col("rain"), i)),
+            precip_prob_pct=_to_float(_at(col("precipitation_probability"), i)),
             wind_kmh=_to_float(_at(col("wind_speed_10m"), i)),
             wind_dir_deg=_to_float(_at(col("wind_direction_10m"), i)),
             wind_gust_kmh=_to_float(_at(col("wind_gusts_10m"), i)),
@@ -340,7 +365,7 @@ async def fetch_short_range_lam(
         params["minutely_15"] = ",".join(MINUTELY_15_VARS)
 
     payload, degraded = await _fetch_json_cached(
-        FORECAST_URL,
+        _resolve_om_url("OPEN_METEO_API_URL", FORECAST_URL),
         params,
         cache_key=cache_key,
         source="open_meteo_lam",
@@ -373,7 +398,47 @@ async def fetch_short_range_lam(
     return LamForecastResult(models=models, minutely_15=minutely_slots, degraded=degraded)
 
 
-async def fetch_long_range_ecmwf(
+def _extract_model_daily(
+    daily_dict: dict[str, Any],
+    model: str | None,
+) -> list[LongRangeDay]:
+    daily_times = daily_dict.get("time") or []
+    if not daily_times:
+        return []
+
+    def col(var: str) -> list[Any] | None:
+        if model is not None:
+            suffixed = f"{var}_{model}"
+            if suffixed in daily_dict:
+                raw_col = daily_dict[suffixed]
+                return raw_col if isinstance(raw_col, list) else None
+            return None
+        raw_col = daily_dict.get(var)
+        return raw_col if isinstance(raw_col, list) else None
+
+    days: list[LongRangeDay] = []
+    for i, day_str in enumerate(daily_times):
+        t_min = _to_float(_at(col("temperature_2m_min"), i))
+        t_max = _to_float(_at(col("temperature_2m_max"), i))
+        p_sum = _to_float(_at(col("precipitation_sum"), i))
+        if t_min is None and t_max is None and p_sum is None:
+            continue
+        days.append(
+            LongRangeDay(
+                date=str(day_str),
+                temp_min_c=t_min,
+                temp_max_c=t_max,
+                precip_sum_mm=p_sum,
+                precip_prob_max_pct=_to_float(_at(col("precipitation_probability_max"), i)),
+                wind_max_kmh=_to_float(_at(col("wind_speed_10m_max"), i)),
+                wind_gust_max_kmh=_to_float(_at(col("wind_gusts_10m_max"), i)),
+                weather_code=_to_int(_at(col("weather_code"), i)),
+            )
+        )
+    return days
+
+
+async def fetch_long_range_global(
     lat: float,
     lon: float,
     *,
@@ -382,9 +447,9 @@ async def fetch_long_range_ecmwf(
     client: httpx.AsyncClient | None = None,
     timeout: float = DEFAULT_TIMEOUT,
 ) -> LongRangeResult:
-    """Fetch 3-10 day ECMWF IFS forecast."""
+    """Fetch 3-10 day multi-model global forecast (ECMWF IFS + ICON Global + GFS)."""
     cache_key = normalize_coord_key(
-        "open_meteo_ecmwf",
+        "open_meteo_global4",
         lat,
         lon,
         extra=f"d{forecast_days}",
@@ -392,7 +457,7 @@ async def fetch_long_range_ecmwf(
     params: dict[str, Any] = {
         "latitude": round(lat, 4),
         "longitude": round(lon, 4),
-        "models": ECMWF_MODEL,
+        "models": ",".join(LONG_RANGE_MODELS),
         "daily": ",".join(
             (
                 "temperature_2m_min",
@@ -428,10 +493,10 @@ async def fetch_long_range_ecmwf(
     }
 
     payload, degraded = await _fetch_json_cached(
-        FORECAST_URL,
+        _resolve_om_url("OPEN_METEO_API_URL", FORECAST_URL),
         params,
         cache_key=cache_key,
-        source="open_meteo_ecmwf",
+        source="open_meteo_global",
         ttl_seconds=TTL_OPEN_METEO_LONG,
         max_stale_s=MAX_STALE_FORECAST_S,
         cache=cache,
@@ -441,51 +506,57 @@ async def fetch_long_range_ecmwf(
     if payload is None:
         return LongRangeResult(degraded=True)
 
-    daily = payload.get("daily") or {}
-    daily_times = daily.get("time") or []
-    days: list[LongRangeDay] = []
-    for i, day_str in enumerate(daily_times):
-        t_min = _to_float(_at(daily.get("temperature_2m_min"), i))
-        t_max = _to_float(_at(daily.get("temperature_2m_max"), i))
-        p_sum = _to_float(_at(daily.get("precipitation_sum"), i))
-        if t_min is None and t_max is None and p_sum is None:
-            continue
-        days.append(
-            LongRangeDay(
-                date=str(day_str),
-                temp_min_c=t_min,
-                temp_max_c=t_max,
-                precip_sum_mm=p_sum,
-                precip_prob_max_pct=_to_float(_at(daily.get("precipitation_probability_max"), i)),
-                wind_max_kmh=_to_float(_at(daily.get("wind_speed_10m_max"), i)),
-                wind_gust_max_kmh=_to_float(_at(daily.get("wind_gusts_10m_max"), i)),
-                weather_code=_to_int(_at(daily.get("weather_code"), i)),
-            )
-        )
-
+    daily_dict = payload.get("daily") or {}
     hourly_dict = payload.get("hourly") or {}
-    hourly_times = hourly_dict.get("time") or []
-    hourly = [
-        HourlyPoint(
-            time=_normalize_om_time(ts, payload),
-            temp_c=_to_float(_at(hourly_dict.get("temperature_2m"), i)),
-            apparent_temp_c=_to_float(_at(hourly_dict.get("apparent_temperature"), i)),
-            dew_point_c=_to_float(_at(hourly_dict.get("dew_point_2m"), i)),
-            rh_pct=_to_float(_at(hourly_dict.get("relative_humidity_2m"), i)),
-            precip_mm=_to_float(_at(hourly_dict.get("precipitation"), i)),
-            precip_prob_pct=_to_float(_at(hourly_dict.get("precipitation_probability"), i)),
-            wind_kmh=_to_float(_at(hourly_dict.get("wind_speed_10m"), i)),
-            wind_gust_kmh=_to_float(_at(hourly_dict.get("wind_gusts_10m"), i)),
-            cloud_cover_pct=_to_float(_at(hourly_dict.get("cloud_cover"), i)),
-            cloud_low_pct=_to_float(_at(hourly_dict.get("cloud_cover_low"), i)),
-            cloud_mid_pct=_to_float(_at(hourly_dict.get("cloud_cover_mid"), i)),
-            cloud_high_pct=_to_float(_at(hourly_dict.get("cloud_cover_high"), i)),
-            sunshine_sec=_to_float(_at(hourly_dict.get("sunshine_duration"), i)),
-            weather_code=_to_int(_at(hourly_dict.get("weather_code"), i)),
-        )
-        for i, ts in enumerate(hourly_times)
-    ]
-    return LongRangeResult(days=days, hourly=hourly, degraded=degraded)
+
+    daily_suffixed = any(
+        f"temperature_2m_max_{m}" in daily_dict or f"precipitation_sum_{m}" in daily_dict
+        for m in LONG_RANGE_MODELS
+    )
+    daily_models: dict[str, list[LongRangeDay]] = {}
+    if daily_suffixed:
+        for model in LONG_RANGE_MODELS:
+            model_days = _extract_model_daily(daily_dict, model)
+            if model_days:
+                daily_models[model] = model_days
+    else:
+        model_days = _extract_model_daily(daily_dict, None)
+        if model_days:
+            daily_models[ECMWF_MODEL] = model_days
+
+    hourly_suffixed = any(
+        f"temperature_2m_{m}" in hourly_dict or f"precipitation_{m}" in hourly_dict
+        for m in LONG_RANGE_MODELS
+    )
+    hourly_models: dict[str, list[HourlyPoint]] = {}
+    if hourly_suffixed:
+        for model in LONG_RANGE_MODELS:
+            pts = _extract_model_hourly(hourly_dict, model, payload=payload)
+            if pts:
+                hourly_models[model] = pts
+    else:
+        pts = _extract_model_hourly(hourly_dict, None, payload=payload)
+        if pts:
+            hourly_models[ECMWF_MODEL] = pts
+
+    days = (
+        daily_models.get(ECMWF_MODEL)
+        or (next(iter(daily_models.values())) if daily_models else [])
+    )
+    hourly = (
+        hourly_models.get(ECMWF_MODEL)
+        or (next(iter(hourly_models.values())) if hourly_models else [])
+    )
+    return LongRangeResult(
+        days=days,
+        hourly=hourly,
+        daily_models=daily_models,
+        hourly_models=hourly_models,
+        degraded=degraded,
+    )
+
+
+fetch_long_range_ecmwf = fetch_long_range_global
 
 
 async def fetch_pressure_levels(
@@ -514,7 +585,7 @@ async def fetch_pressure_levels(
     }
 
     payload, _ = await _fetch_json_cached(
-        FORECAST_URL,
+        _resolve_om_url("OPEN_METEO_API_URL", FORECAST_URL),
         params,
         cache_key=cache_key,
         source="open_meteo_pressure",
@@ -612,8 +683,9 @@ async def fetch_cams_air_quality(
         "timezone": "UTC",
     }
 
+    aq_url = _resolve_om_url("OPEN_METEO_AIR_QUALITY_URL", AIR_QUALITY_URL)
     payload, degraded = await _fetch_json_cached(
-        AIR_QUALITY_URL,
+        aq_url,
         params,
         cache_key=cache_key,
         source="cams_aq",
@@ -635,7 +707,7 @@ async def fetch_cams_air_quality(
             cache_key,
         )
         global_payload, global_degraded = await _fetch_json_cached(
-            AIR_QUALITY_URL,
+            aq_url,
             {**params, "domains": "cams_global"},
             cache_key=f"{cache_key}_global",
             source="cams_aq",
@@ -675,7 +747,7 @@ async def geocode_lombardia(
         "countryCode": "IT",
     }
     payload, _ = await _fetch_json_cached(
-        GEOCODING_URL,
+        _resolve_om_url("OPEN_METEO_GEOCODING_URL", GEOCODING_URL),
         params,
         cache_key=cache_key,
         source="open_meteo_geocode",

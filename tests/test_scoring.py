@@ -43,7 +43,7 @@ def test_score_bike_black_ice_caps_at_20() -> None:
     )
     bike = score_bike(pt, is_dark_or_morning=True)
     assert bike.score <= 20
-    assert "ghiaccio nero" in bike.penalties
+    assert "black ice" in bike.penalties
 
 
 def test_score_frost_risk_and_snow_risk() -> None:
@@ -58,9 +58,9 @@ def test_score_frost_risk_and_snow_risk() -> None:
     )
     frost_scores = score_transport(frost_pt)
     assert frost_scores.bike.score == 90
-    assert "brina" in frost_scores.bike.penalties
+    assert "frost" in frost_scores.bike.penalties
     assert frost_scores.car.score == 95
-    assert "brina" in frost_scores.car.penalties
+    assert "frost" in frost_scores.car.penalties
 
     snow_pt = HourlyPoint(
         time="2026-01-15T08:00",
@@ -70,9 +70,9 @@ def test_score_frost_risk_and_snow_risk() -> None:
         weather_code=73,
     )
     snow_scores = score_transport(snow_pt)
-    assert "neve" in snow_scores.bike.penalties
-    assert "neve" in snow_scores.walk.penalties
-    assert "neve" in snow_scores.car.penalties
+    assert "snow" in snow_scores.bike.penalties
+    assert "snow" in snow_scores.walk.penalties
+    assert "snow" in snow_scores.car.penalties
     assert snow_scores.bike.score <= 25
 
 
@@ -87,8 +87,8 @@ def test_score_bike_return_rain_and_pm25_critical() -> None:
     aq = AirQualityObservation(pm25=58.0, src="arpa")
     bike = score_bike(pt, aq=aq)
     assert bike.score < 30
-    assert "pioggia" in bike.penalties
-    assert "PM2.5 critico" in bike.penalties
+    assert "rain" in bike.penalties
+    assert "critical PM2.5" in bike.penalties
 
 
 def test_score_walk_heavy_rain_with_gusts_unusable_umbrella() -> None:
@@ -101,7 +101,7 @@ def test_score_walk_heavy_rain_with_gusts_unusable_umbrella() -> None:
     )
     walk = score_walk(pt)
     assert walk.score <= 45
-    assert any("ombrello" in p for p in walk.penalties)
+    assert any("umbrella" in p for p in walk.penalties)
 
 
 def test_score_car_fog_hail_and_dpc_alert() -> None:
@@ -116,8 +116,8 @@ def test_score_car_fog_hail_and_dpc_alert() -> None:
     )
     car = score_car(pt, dpc_alert=DpcAlert(zone="IM-09", level="orange"))
     assert car.score <= 15
-    assert "nubifragio" in car.penalties
-    assert "allerta DPC arancione" in car.penalties
+    assert "cloudburst" in car.penalties
+    assert "DPC orange alert" in car.penalties
 
 
 def test_score_precip_mm_used_even_when_rain_mm_is_zero() -> None:
@@ -131,9 +131,9 @@ def test_score_precip_mm_used_even_when_rain_mm_is_zero() -> None:
     bike = score_bike(pt)
     walk = score_walk(pt)
     assert bike.score <= 45
-    assert "pioggia forte" in bike.penalties
+    assert "heavy rain" in bike.penalties
     assert walk.score <= 60
-    assert "pioggia battente" in walk.penalties
+    assert "heavy rain" in walk.penalties
 
 
 def test_score_weekend_outdoor_trekking_freezing_level_and_alert() -> None:
@@ -154,8 +154,8 @@ def test_score_weekend_outdoor_trekking_freezing_level_and_alert() -> None:
         dpc_alert=DpcAlert(zone="IM-04", level="orange"),
     )
     assert trek.score <= 45
-    assert "zero termico basso (<1200m)" in trek.penalties
-    assert "allerta DPC arancione" in trek.penalties
+    assert "low freezing level (<1200m)" in trek.penalties
+    assert "DPC orange alert" in trek.penalties
 
 
 def test_score_weekend_outdoor_extreme_temp_fog_and_best_window() -> None:
@@ -168,7 +168,7 @@ def test_score_weekend_outdoor_extreme_temp_fog_and_best_window() -> None:
         HourlyPoint(time="2026-07-20T14:00", temp_c=34.0, precip_mm=0.0),
     ]
     city = score_weekend_outdoor(pts, profile="city")
-    assert "caldo estremo (>33°C)" in city.penalties
+    assert "extreme heat (>33°C)" in city.penalties
     assert best_daytime_window(pts) == "12:00-15:00"
 
 
@@ -182,12 +182,12 @@ def test_score_walk_black_ice_penalty_and_missing_essential_weather() -> None:
     )
     walk = score_walk(icy)
     assert walk.score == 65
-    assert "ghiaccio nero" in walk.penalties
+    assert "black ice" in walk.penalties
 
     empty_pts = [HourlyPoint(time="2026-12-20T12:00", wind_kmh=5.0)]
     missing = score_weekend_outdoor(empty_pts, profile="trekking")
     assert missing.score == 0
-    assert "dati meteo insufficienti" in missing.penalties
+    assert "insufficient weather data" in missing.penalties
 
 
 def test_score_car_single_black_ice_snow_under_75_and_night_only_outdoor() -> None:
@@ -200,7 +200,7 @@ def test_score_car_single_black_ice_snow_under_75_and_night_only_outdoor() -> No
     )
     car_ice = score_car(icy)
     assert car_ice.score == 65
-    assert car_ice.penalties.count("ghiaccio nero") == 1
+    assert car_ice.penalties.count("black ice") == 1
 
     snowy = HourlyPoint(time="2026-01-15T08:00", temp_c=0.2, precip_mm=0.6, weather_code=71)
     car_snow = score_car(snowy)

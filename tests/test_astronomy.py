@@ -98,8 +98,8 @@ def test_astronomy_cirrus_full_moon_high_jet_and_dew_risk_low_score() -> None:
     assert summary.score <= 20
     assert summary.dew_risk is True
     assert summary.moon_pct is not None and summary.moon_pct > 80.0
-    assert "nuvolosità elevata" in summary.penalties
-    assert "rischio condensa ottiche" in summary.penalties
+    assert "heavy cloud cover" in summary.penalties
+    assert "optics dew risk" in summary.penalties
 
 
 def test_astronomy_skips_lunar_penalty_when_moon_up_under_30_pct() -> None:
@@ -122,8 +122,8 @@ def test_astronomy_skips_lunar_penalty_when_moon_up_under_30_pct() -> None:
     )
     summary = evaluate_astronomy(pts, lat=45.9800, lon=9.1300, target_date=target)
     assert summary.moon_pct is not None and summary.moon_pct > 40.0
-    assert "luna parziale" not in summary.penalties
-    assert "luna luminosa" not in summary.penalties
+    assert "partial moon" not in summary.penalties
+    assert "bright moon" not in summary.penalties
     assert summary.score == 100
     assert summary.best_window is not None
     # Verify clamped end time does not exceed astronomical dawn
@@ -150,7 +150,7 @@ def test_astronomy_ignores_cams_pm25_when_aod_is_clear() -> None:
     )
     pts = [pt.model_copy(update={"pm25": 42.0}) for pt in pts]
     summary = evaluate_astronomy(pts, lat=45.9800, lon=9.1300, target_date=target)
-    assert "foschia/PM2.5 alto" not in summary.penalties
+    assert "haze/high PM2.5" not in summary.penalties
     assert summary.score == 100
 
 
@@ -179,9 +179,9 @@ def test_astronomy_70_30_cloud_weighting_and_tripod_wind_gust() -> None:
             )
         )
     summary = evaluate_astronomy(pts, lat=45.9800, lon=9.1300, target_date=target)
-    assert "velature parziali" in summary.penalties
-    assert "nuvolosità elevata" not in summary.penalties
-    assert "vento al suolo (treppiede)" in summary.penalties
+    assert "partial thin clouds" in summary.penalties
+    assert "heavy cloud cover" not in summary.penalties
+    assert "surface wind (tripod)" in summary.penalties
     assert summary.score == 78
 
 
@@ -227,7 +227,7 @@ def test_astronomy_evaluates_wind_and_dew_inside_best_window_only() -> None:
     summary = evaluate_astronomy(pts, lat=45.9800, lon=9.1300, target_date=target)
     assert summary.status == "ok"
     assert summary.dew_risk is False
-    assert "vento al suolo (treppiede)" not in summary.penalties
+    assert "surface wind (tripod)" not in summary.penalties
 
 
 def test_astronomy_cloud_cover_100pct_and_metrics_strictly_inside_best_window() -> None:

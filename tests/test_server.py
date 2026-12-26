@@ -40,6 +40,7 @@ from padana_meteo.sources.open_meteo import (
     AIR_QUALITY_URL,
     FORECAST_URL,
     GEOCODING_URL,
+    LONG_RANGE_MODELS,
 )
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
@@ -356,6 +357,7 @@ async def test_commute_planner_briefing_morning_to_afternoon_delta() -> None:
             now=datetime(2026, 12, 6, 7, 15, tzinfo=ROME_TZ),
         )
         assert morning.notify is False
+        assert morning.outbound.scores is not None
         assert morning.outbound.scores.bike.score >= 80
         assert len(to_compact_json(morning)) < 1200
 
@@ -459,6 +461,7 @@ async def test_commute_planner_evening_shifts_to_tomorrow_when_not_briefing() ->
         )
         assert res.date == "2026-12-07"
         assert res.outbound.rain_mm is not None and res.outbound.rain_mm >= 3.5
+        assert res.outbound.scores is not None
         assert res.outbound.scores.bike.score <= 50
 
 
@@ -468,7 +471,7 @@ async def test_forecast_padana_3day_and_5day_budget() -> None:
     cfg = load_config(path=repo_root / "config.example.yaml")
     now = datetime(2026, 12, 6, 8, 0, tzinfo=ROME_TZ)
 
-    respx.get(FORECAST_URL, params__contains={"models": "ecmwf_ifs025"}).mock(
+    respx.get(FORECAST_URL, params__contains={"models": ",".join(LONG_RANGE_MODELS)}).mock(
         return_value=httpx.Response(200, json=_build_ecmwf_payload(num_days=10))
     )
     respx.get(FORECAST_URL).mock(
@@ -501,7 +504,7 @@ async def test_forecast_padana_3day_and_5day_budget() -> None:
         )
         assert len(f10.days) == 10
         assert f10.days[0].slots == []
-        assert len(to_compact_json(f10)) < 1200
+        assert len(to_compact_json(f10)) <= 1200
 
 
 @respx.mock
@@ -513,7 +516,7 @@ async def test_outing_compare_trekking_and_astronomy_profiles() -> None:
     respx.get(GEOCODING_URL).mock(
         return_value=httpx.Response(200, json=_load_fixture("open_meteo_geocode.json"))
     )
-    respx.get(FORECAST_URL, params__contains={"models": "ecmwf_ifs025"}).mock(
+    respx.get(FORECAST_URL, params__contains={"models": ",".join(LONG_RANGE_MODELS)}).mock(
         return_value=httpx.Response(200, json=_build_ecmwf_payload("2026-12-09", num_days=5))
     )
     respx.get(FORECAST_URL, params__contains={"wind_speed_unit": "ms"}).mock(
@@ -584,6 +587,7 @@ async def test_outing_compare_trekking_and_astronomy_profiles() -> None:
             now=now,
         )
         assert len(trek.candidates) == 2
+        assert trek.candidates[0].score is not None and trek.candidates[1].score is not None
         assert trek.candidates[0].score >= trek.candidates[1].score
         assert len(to_compact_json(trek)) < 1200
 
@@ -650,7 +654,7 @@ async def test_nowcast_urban_arpa_recalculates_dew_point_and_skips_stale_precip(
         assert res.src == "arpa"
         assert res.temp_c == pytest.approx(2.0)
         assert res.scores is not None
-        assert "pioggia" in res.scores.bike.penalties
+        assert "rain" in res.scores.bike.penalties
 
 
 @respx.mock
@@ -720,7 +724,7 @@ async def test_forecast_padana_day3_single_model_confidence() -> None:
         lam_payload["hourly"]["precipitation_meteofrance_arome_france_hd"][i] = None
         lam_payload["hourly"]["wind_speed_10m_meteofrance_arome_france_hd"][i] = None
 
-    respx.get(FORECAST_URL, params__contains={"models": "ecmwf_ifs025"}).mock(
+    respx.get(FORECAST_URL, params__contains={"models": ",".join(LONG_RANGE_MODELS)}).mock(
         return_value=httpx.Response(200, json=_build_ecmwf_payload("2026-12-06", num_days=3))
     )
     respx.get(FORECAST_URL).mock(return_value=httpx.Response(200, json=lam_payload))
@@ -764,7 +768,7 @@ async def test_outing_compare_post_midnight_astro_and_multiday_outdoor() -> None
             lam_payload["hourly"]["precipitation_icon_d2"][i] = 3.0
             lam_payload["hourly"]["precipitation_meteofrance_arome_france_hd"][i] = 3.0
 
-    respx.get(FORECAST_URL, params__contains={"models": "ecmwf_ifs025"}).mock(
+    respx.get(FORECAST_URL, params__contains={"models": ",".join(LONG_RANGE_MODELS)}).mock(
         return_value=httpx.Response(200, json=_build_ecmwf_payload("2026-12-09", num_days=5))
     )
     respx.get(FORECAST_URL, params__contains={"wind_speed_unit": "ms"}).mock(
@@ -944,8 +948,8 @@ async def test_nowcast_dry_after_rain_6h_earlier() -> None:
         res = await run_nowcast_urban("milano_centro", config=cfg, cache=cache, now=now)
         assert res.status == "ok"
         assert res.scores is not None
-        assert "pioggia" not in res.scores.bike.penalties
-        assert "pioggia forte" not in res.scores.bike.penalties
+        assert "rain" not in res.scores.bike.penalties
+        assert "heavy rain" not in res.scores.bike.penalties
 
 
 @respx.mock
@@ -1086,7 +1090,7 @@ async def test_outing_compare_multinight_gt_3_and_lam_ecmwf_merge() -> None:
         "cloud_cover": ec_clouds,
     }
 
-    respx.get(FORECAST_URL, params__contains={"models": "ecmwf_ifs025"}).mock(
+    respx.get(FORECAST_URL, params__contains={"models": ",".join(LONG_RANGE_MODELS)}).mock(
         return_value=httpx.Response(200, json=ecmwf_payload)
     )
     respx.get(FORECAST_URL, params__contains={"wind_speed_unit": "ms"}).mock(
@@ -1133,7 +1137,7 @@ def test_formatter_budget_guard_under_1200_chars() -> None:
             models_count=2,
             slots=[
                 ForecastSlotSummary(
-                    slot=slot_name,  # type: ignore[arg-type]
+                    slot=slot_name,
                     temp_c=4.0,
                     rain_mm=2.1,
                     wind_kmh=22.0,
@@ -1150,12 +1154,21 @@ def test_formatter_budget_guard_under_1200_chars() -> None:
         status="ok",
         days=verbose_days,
         alerts_dpc="yellow",
-        divergence_note="Modelli fortemente divergenti su pioggia convettiva e temperature minime",
+        divergence_note="Models diverge strongly on convective rain and minimum temperatures",
     )
     compact = to_compact_json(out)
     assert len(compact) <= 1200
     assert '"status":"ok"' in compact
     assert '"date":"2026-12-01"' in compact
+    assert '"truncated":true' in compact
+
+    short_out = ForecastOutput(
+        location="milano_centro",
+        horizon_days=1,
+        status="ok",
+        days=verbose_days[:1],
+    )
+    assert '"truncated"' not in to_compact_json(short_out)
 
 
 @respx.mock
@@ -1334,7 +1347,7 @@ async def test_commute_overnight_rollover_before_now_and_7day_hard_cap() -> None
                 flags=["fog_risk", "black_ice", "pm25_high", "dpc_alert"],
                 slots=[
                     ForecastSlotSummary(
-                        slot=s,  # type: ignore[arg-type]
+                        slot=s,
                         temp_c=3.2,
                         rain_mm=4.1,
                         wind_kmh=25.0,
@@ -1463,11 +1476,11 @@ async def test_nowcast_uses_arpa_gusts_and_multiday_dpc_alerts_and_token_flag(
     async with AsyncCache(":memory:") as cache:
         nc = await run_nowcast_urban("milano_centro", config=cfg, cache=cache, now=now)
         assert nc.scores is not None
-        assert "raffiche critiche" in nc.scores.bike.penalties
+        assert "critical wind gusts" in nc.scores.bike.penalties
         assert nc.github_token_expired is True
 
         # forecast_padana checks tomorrow too -> orange alert
-        respx.get(FORECAST_URL, params__contains={"models": "ecmwf_ifs025"}).mock(
+        respx.get(FORECAST_URL, params__contains={"models": ",".join(LONG_RANGE_MODELS)}).mock(
             return_value=httpx.Response(200, json=_build_ecmwf_payload("2026-12-06", 3))
         )
         fc = await run_forecast_padana(
@@ -1493,6 +1506,7 @@ async def test_nowcast_uses_arpa_gusts_and_multiday_dpc_alerts_and_token_flag(
 async def test_server_runtime_lifespan_reuse_and_config_hot_reload(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     import os
     import time
@@ -1516,6 +1530,16 @@ async def test_server_runtime_lifespan_reuse_and_config_hot_reload(
         assert cache_a is cache_b
         assert client_a is client_b
         assert cfg_a.default_location == "milano_centro"
+
+        # Malformed YAML -> logs warning and keeps last valid config
+        cfg_file.write_text("default_location: [unclosed\n", encoding="utf-8")
+        future_bad = time.time() + 2.0
+        os.utime(cfg_file, (future_bad, future_bad))
+        with caplog.at_level("WARNING"):
+            cfg_kept, cache_kept, _ = await rt.get_deps()
+        assert cfg_kept.default_location == "milano_centro"
+        assert cache_kept is cache_a
+        assert any("reload" in rec.message.lower() for rec in caplog.records)
 
         # Update config mtime and db_path -> hot-reloads config and swaps cache cleanly
         cfg_file.write_text(
@@ -1599,7 +1623,7 @@ async def test_forecast_skips_1h_lam_stub_and_worst_alert_prefers_green_over_unk
     for k, arr in list(lam_stub["hourly"].items()):
         lam_stub["hourly"][k] = arr[:49]
 
-    respx.get(FORECAST_URL, params__contains={"models": "ecmwf_ifs025"}).mock(
+    respx.get(FORECAST_URL, params__contains={"models": ",".join(LONG_RANGE_MODELS)}).mock(
         return_value=httpx.Response(200, json=_build_ecmwf_payload("2026-12-06", num_days=5))
     )
     respx.get(FORECAST_URL).mock(return_value=httpx.Response(200, json=lam_stub))
@@ -1625,3 +1649,341 @@ async def test_forecast_skips_1h_lam_stub_and_worst_alert_prefers_green_over_unk
             now=now,
         )
         assert oc.candidates[0].alerts_dpc is None
+
+
+@respx.mock
+async def test_nowcast_prefers_fresh_metar_over_stale_arpa_gt_90m() -> None:
+    repo_root = Path(__file__).resolve().parents[1]
+    cfg = load_config(path=repo_root / "config.example.yaml")
+    # 12:00 CET (11:00 UTC) -> ARPA at 09:30 CET is 150m old; METAR 15m old should win
+    now = datetime(2026, 12, 6, 12, 0, tzinfo=ROME_TZ)
+
+    arpa_obs = respx.get(WEATHER_OBS_URL).mock(
+        return_value=httpx.Response(
+            200,
+            json=[
+                {
+                    "idsensore": "1",
+                    "data": "2026-12-06T09:30:00.000",
+                    "valore": "3.0",
+                    "stato": "VA",
+                    "idoperatore": "1",
+                }
+            ],
+        )
+    )
+    respx.get(WEATHER_STATIONS_URL).mock(
+        return_value=httpx.Response(
+            200,
+            json=[
+                {
+                    "idsensore": "1",
+                    "idstazione": "100",
+                    "nomestazione": "Milano Stazione",
+                    "tipologia": "Temperatura",
+                    "lat": "45.4642",
+                    "lng": "9.1900",
+                }
+            ],
+        )
+    )
+    respx.get(AIR_STATIONS_URL).mock(return_value=httpx.Response(503))
+    respx.get(AIR_QUALITY_URL).mock(
+        return_value=httpx.Response(200, json=_load_fixture("cams_air_quality.json"))
+    )
+    respx.get(DPC_RADAR_LAST_URL).mock(return_value=httpx.Response(503))
+    respx.get(FORECAST_URL).mock(
+        return_value=httpx.Response(200, json=_build_3day_lam_payload("2026-12-06"))
+    )
+    respx.get(METAR_API_URL).mock(
+        return_value=httpx.Response(
+            200,
+            json=[
+                {
+                    "icaoId": "LIML",
+                    "obsTime": int(now.timestamp()) - 15 * 60,
+                    "temp": 6.5,
+                    "dewp": 2.0,
+                    "wspd": 4,
+                    "wdir": 180,
+                    "visib": "6+",
+                    "rawOb": "METAR LIML 061045Z 18004KT 9999 06/02 Q1022",
+                }
+            ],
+        )
+    )
+    _mock_dpc_alerts(green_all=True)
+
+    async with AsyncCache(":memory:") as cache:
+        nc_metar = await run_nowcast_urban("milano_centro", config=cfg, cache=cache, now=now)
+        assert nc_metar.src == "metar"
+        assert nc_metar.temp_c == pytest.approx(6.5)
+
+        # Fresh ARPA (30m old) still wins over METAR (15m old)
+        await cache.purge_expired(now=9e12)
+        arpa_obs.mock(
+            return_value=httpx.Response(
+                200,
+                json=[
+                    {
+                        "idsensore": "1",
+                        "data": "2026-12-06T11:30:00.000",
+                        "valore": "5.2",
+                        "stato": "VA",
+                        "idoperatore": "1",
+                    }
+                ],
+            )
+        )
+        nc_arpa = await run_nowcast_urban("milano_centro", config=cfg, cache=cache, now=now)
+        assert nc_arpa.src == "arpa"
+        assert nc_arpa.temp_c == pytest.approx(5.2)
+
+
+@respx.mock
+async def test_forecast_dpc_partial_coverage_when_tomorrow_missing() -> None:
+    repo_root = Path(__file__).resolve().parents[1]
+    cfg = load_config(path=repo_root / "config.example.yaml")
+    now = datetime(2026, 12, 6, 8, 0, tzinfo=ROME_TZ)
+
+    manifest = _load_fixture("dpc_alerts_manifest.json")
+    manifest["date"] = "2026-12-06T06:30:00.000Z"
+    topo = _load_fixture("dpc_alerts_topo.json")
+    obj = topo["objects"]["20261206_1500_today"]
+    for geom in obj["geometries"]:
+        props = geom["properties"]
+        props["Per rischio idrogeologico"] = "Assenza di fenomeni significativi prevedibili"
+        props["Per rischio idraulico"] = "Assenza di fenomeni significativi prevedibili"
+        props["Per rischio temporali"] = "Assenza di fenomeni significativi prevedibili"
+        props["Rappresentata nella mappa"] = "Assenza di fenomeni significativi prevedibili"
+
+    respx.get(DPC_ROOT_TREE_URL).mock(
+        return_value=httpx.Response(200, json={"tree": [{"path": "files", "sha": "files_sha"}]})
+    )
+    respx.get(f"{DPC_TREE_BASE_URL}/files_sha").mock(
+        return_value=httpx.Response(200, json={"tree": [{"path": "20261206_1500.json"}]})
+    )
+    respx.get(f"{DPC_RAW_FILES_BASE}/20261206_1500.json").mock(
+        return_value=httpx.Response(200, json=manifest)
+    )
+    respx.get(manifest["today"]["topo_json"]).mock(return_value=httpx.Response(200, json=topo))
+    respx.get(manifest["tomorrow"]["topo_json"]).mock(return_value=httpx.Response(404))
+    respx.get(FORECAST_URL, params__contains={"models": ",".join(LONG_RANGE_MODELS)}).mock(
+        return_value=httpx.Response(200, json=_build_ecmwf_payload("2026-12-06", num_days=5))
+    )
+    respx.get(FORECAST_URL).mock(
+        return_value=httpx.Response(200, json=_build_3day_lam_payload("2026-12-06"))
+    )
+
+    async with AsyncCache(":memory:") as cache:
+        fc = await run_forecast_padana(
+            "milano_centro", horizon_days=3, config=cfg, cache=cache, now=now
+        )
+        assert fc.alerts_dpc is None
+        assert fc.alerts_dpc_coverage == "partial"
+
+
+def _build_global_multimodel_payload(
+    start_date: str = "2026-12-06",
+    num_days: int = 10,
+    *,
+    diverge_day_idx: int | None = None,
+    diverge_late_day_idx: int | None = None,
+    icon_cutoff_days: int = 8,
+    diverge_hourly: bool = False,
+) -> dict[str, Any]:
+    base = datetime.fromisoformat(f"{start_date}T00:00").replace(tzinfo=ROME_TZ)
+    days = [(base + timedelta(days=d)).strftime("%Y-%m-%d") for d in range(num_days)]
+    hourly_times = [
+        (base + timedelta(hours=h)).strftime("%Y-%m-%dT%H:%M") for h in range(num_days * 24)
+    ]
+
+    daily: dict[str, Any] = {"time": days}
+    hourly: dict[str, Any] = {"time": hourly_times}
+    for m_idx, model in enumerate(LONG_RANGE_MODELS):
+        t_min: list[float | None] = []
+        t_max: list[float | None] = []
+        p_sum: list[float | None] = []
+        p_prob: list[float | None] = []
+        w_max: list[float | None] = []
+        g_max: list[float | None] = []
+        w_code: list[int | None] = []
+        for i in range(num_days):
+            if model == "icon_global" and i >= icon_cutoff_days:
+                t_min.append(None)
+                t_max.append(None)
+                p_sum.append(None)
+                p_prob.append(None)
+                w_max.append(None)
+                g_max.append(None)
+                w_code.append(None)
+                continue
+            if (diverge_day_idx is not None and i == diverge_day_idx) or (
+                diverge_late_day_idx is not None and i == diverge_late_day_idx
+            ):
+                if model == "ecmwf_ifs025":
+                    t_min.append(0.5)
+                    t_max.append(3.0)
+                    p_sum.append(18.0)
+                    p_prob.append(85.0)
+                    w_code.append(75)
+                elif model == "ecmwf_aifs025_single":
+                    t_min.append(2.2)
+                    t_max.append(6.0)
+                    p_sum.append(0.8)
+                    p_prob.append(30.0)
+                    w_code.append(51)
+                elif model == "icon_global":
+                    t_min.append(2.0)
+                    t_max.append(5.5)
+                    p_sum.append(2.0)
+                    p_prob.append(35.0)
+                    w_code.append(61)
+                else:
+                    t_min.append(3.5)
+                    t_max.append(7.5)
+                    p_sum.append(0.0)
+                    p_prob.append(10.0)
+                    w_code.append(2)
+            else:
+                t_min.append(2.0 + m_idx * 0.1)
+                t_max.append(8.0 + m_idx * 0.1)
+                p_sum.append(0.2)
+                p_prob.append(20.0)
+                w_code.append(2)
+            w_max.append(10.0)
+            g_max.append(None if model == "ecmwf_aifs025_single" else 18.0)
+        daily[f"temperature_2m_min_{model}"] = t_min
+        daily[f"temperature_2m_max_{model}"] = t_max
+        daily[f"precipitation_sum_{model}"] = p_sum
+        daily[f"precipitation_probability_max_{model}"] = p_prob
+        daily[f"wind_speed_10m_max_{model}"] = w_max
+        daily[f"wind_gusts_10m_max_{model}"] = g_max
+        daily[f"weather_code_{model}"] = w_code
+
+        h_temp = [8.0 + m_idx * 0.1] * len(hourly_times)
+        h_precip = [0.0] * len(hourly_times)
+        h_cloud = [20.0] * len(hourly_times)
+        if diverge_hourly and model == "gfs_global":
+            h_temp = [12.5] * len(hourly_times)
+            h_precip = [4.0] * len(hourly_times)
+            h_cloud = [95.0] * len(hourly_times)
+        hourly[f"temperature_2m_{model}"] = h_temp
+        hourly[f"precipitation_{model}"] = h_precip
+        hourly[f"precipitation_probability_{model}"] = [15.0] * len(hourly_times)
+        hourly[f"wind_speed_10m_{model}"] = [8.0] * len(hourly_times)
+        hourly[f"cloud_cover_{model}"] = h_cloud
+        hourly[f"weather_code_{model}"] = [2] * len(hourly_times)
+
+    return {
+        "latitude": 45.46,
+        "longitude": 9.19,
+        "timezone": "Europe/Rome",
+        "daily": daily,
+        "hourly": hourly,
+    }
+
+
+@respx.mock
+async def test_forecast_padana_long_range_multimodel_confidence_and_divergence() -> None:
+    repo_root = Path(__file__).resolve().parents[1]
+    cfg = load_config(path=repo_root / "config.example.yaml")
+    now = datetime(2026, 12, 6, 8, 0, tzinfo=ROME_TZ)
+
+    respx.get(FORECAST_URL, params__contains={"models": ",".join(LONG_RANGE_MODELS)}).mock(
+        return_value=httpx.Response(
+            200,
+            json=_build_global_multimodel_payload(
+                "2026-12-06",
+                num_days=10,
+                diverge_day_idx=5,
+                diverge_late_day_idx=8,
+                icon_cutoff_days=8,
+            ),
+        )
+    )
+    respx.get(FORECAST_URL).mock(
+        return_value=httpx.Response(200, json=_build_3day_lam_payload("2026-12-06"))
+    )
+    _mock_dpc_alerts(green_all=True)
+
+    async with AsyncCache(":memory:") as cache:
+        f10 = await run_forecast_padana(
+            "milano_centro", horizon_days=10, config=cfg, cache=cache, now=now
+        )
+        assert len(f10.days) == 10
+        # Days 4-5 agree across 4 models -> confidence omitted (1.0)
+        assert f10.days[3].confidence is None
+        assert f10.days[4].confidence is None
+        # Day 6 strongly diverges across 4 models (IFS, AIFS, ICON, GFS)
+        assert f10.days[5].models_count == 4
+        assert f10.days[5].confidence is not None and f10.days[5].confidence < 0.65
+        assert f10.divergence_note is not None
+        assert "2026-12-11" in f10.divergence_note
+        # Day 9 retains 3 models (IFS + AIFS + GFS) after icon_global cutoff at day 8
+        assert f10.days[8].models_count == 3
+        assert f10.days[8].confidence is not None and f10.days[8].confidence < 0.65
+        assert len(to_compact_json(f10)) <= 1200
+
+
+@respx.mock
+async def test_outing_compare_medium_range_multimodel_confidence() -> None:
+    repo_root = Path(__file__).resolve().parents[1]
+    cfg = load_config(path=repo_root / "config.example.yaml")
+    now = datetime(2026, 12, 6, 8, 0, tzinfo=ROME_TZ)
+
+    # LAM only covers days 1-3 -> outing on Dec 11-12 relies on global models
+    global_mock = respx.get(
+        FORECAST_URL, params__contains={"models": ",".join(LONG_RANGE_MODELS)}
+    ).mock(
+        return_value=httpx.Response(
+            200,
+            json=_build_global_multimodel_payload(
+                "2026-12-06", num_days=10, diverge_hourly=True
+            ),
+        )
+    )
+    lam_mock = respx.get(FORECAST_URL).mock(
+        return_value=httpx.Response(200, json=_build_3day_lam_payload("2026-12-06"))
+    )
+    _mock_dpc_alerts(green_all=True)
+
+    async with AsyncCache(":memory:") as cache:
+        oc_div = await run_outing_compare(
+            ["milano_centro"],
+            "2026-12-11",
+            "2026-12-12",
+            profile="city",
+            config=cfg,
+            cache=cache,
+            now=now,
+        )
+        assert oc_div.candidates[0].status == "ok"
+        assert oc_div.candidates[0].models_count == 4
+        assert (
+            oc_div.candidates[0].confidence is not None
+            and oc_div.candidates[0].confidence < 0.70
+        )
+
+        # Now test agreeing global models -> confidence omitted (1.0)
+        await cache.purge_expired(now=9e12)
+        global_mock.mock(
+            return_value=httpx.Response(
+                200,
+                json=_build_global_multimodel_payload(
+                    "2026-12-06", num_days=10, diverge_hourly=False
+                ),
+            )
+        )
+        oc_ok = await run_outing_compare(
+            ["milano_centro"],
+            "2026-12-11",
+            "2026-12-12",
+            profile="city",
+            config=cfg,
+            cache=cache,
+            now=now,
+        )
+        assert oc_ok.candidates[0].status == "ok"
+        assert oc_ok.candidates[0].confidence is None
+    _ = lam_mock

@@ -52,66 +52,66 @@ def score_bike(
     precip = _precip_value(point)
     if precip > 2.5:
         score -= 55.0
-        penalties.append("pioggia forte")
+        penalties.append("heavy rain")
     elif precip > 0.4:
         score -= 35.0
-        penalties.append("pioggia")
+        penalties.append("rain")
     elif precip > 0.1:
         score -= 12.0
-        penalties.append("pioviggine")
+        penalties.append("drizzle")
 
     gust = point.wind_gust_kmh if point.wind_gust_kmh is not None else (point.wind_kmh or 0.0)
     if gust > 35.0:
         score -= 35.0
-        penalties.append("raffiche critiche")
+        penalties.append("critical wind gusts")
     elif gust > 25.0:
         score -= 18.0
-        penalties.append("raffiche forti")
+        penalties.append("strong wind gusts")
 
     if "hail_risk" in active_flags or "severe_storm" in active_flags:
         score -= 50.0
-        penalties.append("temporale/grandine")
+        penalties.append("thunderstorm/hail")
 
     if "snow_risk" in active_flags:
         score -= 45.0
-        penalties.append("neve")
+        penalties.append("snow")
 
     pm25 = aq.pm25 if (aq is not None and aq.pm25 is not None) else point.pm25
     if pm25 is not None:
         if pm25 > 50.0:
             score -= 30.0
-            penalties.append("PM2.5 critico")
+            penalties.append("critical PM2.5")
         elif pm25 >= 35.0:
             score -= 15.0
-            penalties.append("PM2.5 elevato")
+            penalties.append("high PM2.5")
 
     apparent = point.apparent_temp_c if point.apparent_temp_c is not None else point.temp_c
     if apparent is not None:
         if apparent < 0.0:
             score -= 22.0
-            penalties.append("freddo intenso")
+            penalties.append("severe cold")
         elif apparent < 3.0:
             score -= 12.0
-            penalties.append("freddo")
+            penalties.append("cold")
         elif apparent > 34.0:
             score -= 20.0
-            penalties.append("caldo intenso")
+            penalties.append("intense heat")
 
     if "fog_risk" in active_flags:
         if is_dark_or_morning:
             score -= 25.0
-            penalties.append("nebbia al buio")
+            penalties.append("fog in darkness")
         else:
             score -= 10.0
-            penalties.append("nebbia")
+            penalties.append("fog")
 
     if "frost_risk" in active_flags:
         score -= 10.0
-        penalties.append("brina")
+        penalties.append("frost")
 
     if "black_ice" in active_flags:
         score = min(20.0, score - 60.0)
-        penalties.append("ghiaccio nero")
+        penalties.append("black ice")
 
     return ModeScore(score=_clamp(score), penalties=penalties)
 
@@ -133,45 +133,45 @@ def score_walk(
     gust = point.wind_gust_kmh if point.wind_gust_kmh is not None else (point.wind_kmh or 0.0)
     if precip > 1.5 and gust > 25.0:
         score -= 55.0
-        penalties.append("pioggia e raffiche (ombrello inutilizzabile)")
+        penalties.append("rain and gusts (umbrella unusable)")
     elif precip > 1.5:
         score -= 40.0
-        penalties.append("pioggia battente")
+        penalties.append("heavy rain")
     elif precip > 0.3 and gust > 25.0:
         score -= 35.0
-        penalties.append("pioggia con raffiche")
+        penalties.append("rain with gusts")
     elif precip > 0.3:
         score -= 18.0
-        penalties.append("pioggia")
+        penalties.append("rain")
 
     if "snow_risk" in active_flags:
         score -= 25.0
-        penalties.append("neve")
+        penalties.append("snow")
 
     if "black_ice" in active_flags:
         score -= 35.0
-        penalties.append("ghiaccio nero")
+        penalties.append("black ice")
 
     if point.dew_point_c is not None and point.dew_point_c >= 23.0:
         score -= 25.0
-        penalties.append("afa severa")
+        penalties.append("severe mugginess")
     elif "heat_stress" in active_flags:
         score -= 15.0
-        penalties.append("afa")
+        penalties.append("heat stress")
 
     apparent = point.apparent_temp_c if point.apparent_temp_c is not None else point.temp_c
     if apparent is not None and apparent < 0.0:
         score -= 15.0
-        penalties.append("freddo pungente")
+        penalties.append("bitter cold")
 
     if "hail_risk" in active_flags or "severe_storm" in active_flags:
         score -= 35.0
-        penalties.append("temporale forte")
+        penalties.append("severe storm")
 
     pm25 = aq.pm25 if (aq is not None and aq.pm25 is not None) else point.pm25
     if pm25 is not None and pm25 > 50.0:
         score -= 15.0
-        penalties.append("PM2.5 critico")
+        penalties.append("critical PM2.5")
 
     return ModeScore(score=_clamp(score), penalties=penalties)
 
@@ -192,44 +192,44 @@ def score_car(
     precip = _precip_value(point)
     if precip > 15.0:
         score -= 40.0
-        penalties.append("nubifragio")
+        penalties.append("cloudburst")
     elif precip > 5.0:
         score -= 12.0
-        penalties.append("pioggia intensa")
+        penalties.append("heavy rain")
     elif precip > 0.4:
         score -= 4.0
-        penalties.append("asfalto bagnato")
+        penalties.append("wet roads")
 
     if "fog_risk" in active_flags:
         score -= 30.0
-        penalties.append("nebbia fitta")
+        penalties.append("dense fog")
 
     if "frost_risk" in active_flags:
         score -= 5.0
-        penalties.append("brina")
+        penalties.append("frost")
 
     if "black_ice" in active_flags:
         score -= 35.0
-        penalties.append("ghiaccio nero")
+        penalties.append("black ice")
 
     if "snow_risk" in active_flags:
         score -= 30.0
-        penalties.append("neve")
+        penalties.append("snow")
 
     if "hail_risk" in active_flags or "severe_storm" in active_flags:
         score -= 45.0
-        penalties.append("grandine/temporale")
+        penalties.append("hail/storm")
 
     if dpc_alert is not None:
         if dpc_alert.level == "red":
             score -= 40.0
-            penalties.append("allerta DPC rossa")
+            penalties.append("DPC red alert")
         elif dpc_alert.level == "orange":
             score -= 25.0
-            penalties.append("allerta DPC arancione")
+            penalties.append("DPC orange alert")
         elif dpc_alert.level == "yellow":
             score -= 8.0
-            penalties.append("allerta DPC gialla")
+            penalties.append("DPC yellow alert")
 
     return ModeScore(score=_clamp(score), penalties=penalties)
 
@@ -321,13 +321,13 @@ def score_weekend_outdoor(
 ) -> ModeScore:
     """Score daytime (09:00-17:00) outdoor suitability for weekend profiles."""
     if not points:
-        return ModeScore(score=0, penalties=["dati assenti"])
+        return ModeScore(score=0, penalties=["no data"])
 
     daytime = [
         pt for pt in points if (dt := _parse_dt(pt.time)) is not None and 9 <= dt.hour <= 17
     ]
     if not daytime or not any(has_essential_weather(pt) for pt in daytime):
-        return ModeScore(score=0, penalties=["dati meteo insufficienti"])
+        return ModeScore(score=0, penalties=["insufficient weather data"])
     window = daytime
 
     score = 100.0
@@ -336,13 +336,13 @@ def score_weekend_outdoor(
     total_precip = sum(_precip_value(pt) for pt in window)
     if total_precip > 5.0:
         score -= 45.0
-        penalties.append("pioggia diffusa")
+        penalties.append("widespread rain")
     elif total_precip > 1.0:
         score -= 25.0
-        penalties.append("pioggia debole")
+        penalties.append("light rain")
     elif total_precip > 0.2:
         score -= 8.0
-        penalties.append("pioviggine")
+        penalties.append("drizzle")
 
     gusts = [
         pt.wind_gust_kmh if pt.wind_gust_kmh is not None else (pt.wind_kmh or 0.0)
@@ -352,38 +352,38 @@ def score_weekend_outdoor(
     wind_crit = 30.0 if profile in ("lake", "bike_tour") else 40.0
     if max_gust > wind_crit + 15.0:
         score -= 30.0
-        penalties.append("vento molto forte")
+        penalties.append("very strong wind")
     elif max_gust > wind_crit:
         score -= 15.0
-        penalties.append("vento sostenuto")
+        penalties.append("strong wind")
 
     temps = [pt.temp_c for pt in window if pt.temp_c is not None]
     if temps:
         t_max = max(temps)
         if t_max > 33.0:
             score -= 20.0
-            penalties.append("caldo estremo (>33°C)")
+            penalties.append("extreme heat (>33°C)")
         elif t_max < 0.0:
             score -= 20.0
-            penalties.append("gelo diurno (<0°C)")
+            penalties.append("daytime freeze (<0°C)")
 
     day_flags = {fl for pt in window for fl in detect_padana_flags(pt)}
     if "fog_risk" in day_flags:
         score -= 15.0
-        penalties.append("nebbia")
+        penalties.append("fog")
     if "hail_risk" in day_flags:
         score -= 45.0
-        penalties.append("rischio grandine")
+        penalties.append("hail risk")
     if "snow_risk" in day_flags:
         score -= 30.0
-        penalties.append("neve")
+        penalties.append("snow")
 
     sun_vals = [pt.sunshine_sec for pt in window if pt.sunshine_sec is not None]
     if sun_vals:
         avg_sun_ratio = (sum(sun_vals) / len(sun_vals)) / 3600.0
         if avg_sun_ratio < 0.25:
             score -= 12.0
-            penalties.append("poco sole")
+            penalties.append("low sunshine")
 
     if profile == "trekking":
         fl_vals = [pt.freezing_level_m for pt in window if pt.freezing_level_m is not None]
@@ -391,20 +391,20 @@ def score_weekend_outdoor(
             min_fl = min(fl_vals)
             if min_fl < 1200.0:
                 score -= 22.0
-                penalties.append("zero termico basso (<1200m)")
+                penalties.append("low freezing level (<1200m)")
             elif min_fl < 1800.0:
                 score -= 10.0
-                penalties.append("zero termico <1800m")
+                penalties.append("freezing level <1800m")
 
     if dpc_alert is not None:
         if dpc_alert.level == "red":
             score -= 55.0
-            penalties.append("allerta DPC rossa")
+            penalties.append("DPC red alert")
         elif dpc_alert.level == "orange":
             score -= 35.0
-            penalties.append("allerta DPC arancione")
+            penalties.append("DPC orange alert")
         elif dpc_alert.level == "yellow":
             score -= 12.0
-            penalties.append("allerta DPC gialla")
+            penalties.append("DPC yellow alert")
 
     return ModeScore(score=_clamp(score), penalties=penalties)

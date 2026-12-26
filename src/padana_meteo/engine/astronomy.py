@@ -179,7 +179,7 @@ def evaluate_astronomy(
             score=0,
             status="unavailable",
             moon_pct=moon_pct,
-            penalties=["dati notturni assenti"],
+            penalties=["no nighttime data"],
         )
 
     scored_slots = [
@@ -197,7 +197,7 @@ def evaluate_astronomy(
             score=0,
             status="unavailable",
             moon_pct=moon_pct,
-            penalties=["dati nuvolosità insufficienti"],
+            penalties=["insufficient cloud cover data"],
         )
 
     best_win, win_points = _best_dark_window(scored_slots, dark_end)
@@ -249,63 +249,63 @@ def evaluate_astronomy(
     # Cloud cover weighted 70% best >=3h contiguous window + 30% full night
     if eval_cloud > 25.0:
         score -= min(70.0, 45.0 + (eval_cloud - 25.0) * 0.65)
-        penalties.append("nuvolosità elevata")
+        penalties.append("heavy cloud cover")
     elif eval_cloud > 10.0:
         score -= 12.0
-        penalties.append("velature parziali")
+        penalties.append("partial thin clouds")
 
     # Transparency (AOD + PM2.5 + RH)
     if avg_aod is not None:
         if avg_aod > 0.30:
             score -= 20.0
-            penalties.append("AOD elevato")
+            penalties.append("high AOD")
         elif avg_aod > 0.18:
             score -= 10.0
-            penalties.append("trasparenza discreta")
+            penalties.append("fair transparency")
 
     if avg_pm25 is not None and avg_pm25 > 35.0 and (avg_aod is None or avg_aod > 0.12):
         score -= 15.0
-        penalties.append("foschia/PM2.5 alto")
+        penalties.append("haze/high PM2.5")
 
     if avg_rh is not None and avg_rh > 85.0:
         score -= 10.0
-        penalties.append("umidità alta")
+        penalties.append("high humidity")
 
     # Seeing proxy (300 hPa jet + 850-500 hPa shear)
     if avg_jet is not None:
         if avg_jet > 40.0:
             score -= 25.0
-            penalties.append("jet stream forte (seeing scarso)")
+            penalties.append("strong jet stream (poor seeing)")
         elif avg_jet >= 25.0:
             score -= 12.0
-            penalties.append("jet stream moderato")
+            penalties.append("moderate jet stream")
 
     if avg_shear is not None and avg_shear > 12.0:
         score -= 10.0
-        penalties.append("wind shear in quota")
+        penalties.append("aloft wind shear")
 
     # Surface tripod stability (wind gusts)
     if max_gust is not None:
         if max_gust > 35.0:
             score -= 22.0
-            penalties.append("vento al suolo (treppiede)")
+            penalties.append("surface wind (tripod)")
         elif max_gust > 25.0:
             score -= 10.0
-            penalties.append("vento al suolo (treppiede)")
+            penalties.append("surface wind (tripod)")
 
     # Optics condensation risk
     if dew_risk:
         score -= 8.0
-        penalties.append("rischio condensa ottiche")
+        penalties.append("optics dew risk")
 
     # Lunar interference only when moon is above horizon for >=30% of dark hours
     if moon_up_ratio >= 0.30:
         if moon_pct > 75.0:
             score -= 15.0
-            penalties.append("luna luminosa")
+            penalties.append("bright moon")
         elif moon_pct > 40.0:
             score -= 7.0
-            penalties.append("luna parziale")
+            penalties.append("partial moon")
 
     final_score = max(0, min(100, int(round(score))))
     return AstronomySummary(

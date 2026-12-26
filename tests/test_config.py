@@ -88,3 +88,24 @@ def test_resolve_location_aliases_and_coords() -> None:
 
     assert resolve_location("Bergamo", cfg) is None
     assert resolve_location("95.0, 9.0", cfg) is None
+
+
+def test_builtin_default_config_when_no_yaml_present(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("PADANA_CONFIG", raising=False)
+    assert resolve_config_path(base_dir=tmp_path) is None
+    cfg = load_config(base_dir=tmp_path)
+    assert cfg.default_location == "milano_centro"
+    assert "milano_centro" in cfg.aliases
+    assert "commute_esempio" in cfg.routes
+    assert ".cache" in cfg.cache.db_path
+
+
+def test_explicit_missing_padana_config_raises(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    missing = tmp_path / "does_not_exist.yaml"
+    monkeypatch.setenv("PADANA_CONFIG", str(missing))
+    with pytest.raises(FileNotFoundError):
+        load_config(base_dir=tmp_path)

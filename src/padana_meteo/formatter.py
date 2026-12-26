@@ -105,6 +105,7 @@ def compact_payload(value: Any, *, max_chars: int = MAX_MCP_JSON_CHARS) -> dict[
         return raw
 
     data: dict[str, Any] = copy.deepcopy(raw)
+    data["truncated"] = True
 
     # 1. Trim penalties text first, then remove penalties dicts if still over budget
     _shorten_penalties(data, 16)
@@ -160,12 +161,12 @@ def compact_payload(value: Any, *, max_chars: int = MAX_MCP_JSON_CHARS) -> dict[
                     return data
 
     if isinstance(days, list):
-        for i in range(len(days) - 1, -1, -1):
-            if isinstance(days[i], dict):
-                for field in ("models_count", "rain_prob_pct", "confidence"):
+        for field in ("models_count", "rain_prob_pct", "confidence"):
+            for i in range(len(days) - 1, -1, -1):
+                if isinstance(days[i], dict) and field in days[i]:
                     days[i].pop(field, None)
-                if len(_encode_compact(data)) <= max_chars:
-                    return data
+                    if len(_encode_compact(data)) <= max_chars:
+                        return data
 
         while len(days) > 1 and len(_encode_compact(data)) > max_chars:
             days.pop()

@@ -10,7 +10,7 @@ Usa esclusivamente i 4 tool MCP di `padana_meteo` per rispondere alle richieste 
 ## 1. Routing dei 4 Tool
 
 - **Una sola chiamata tool per richiesta:** esegui esattamente una chiamata al tool più adatto senza mai affiancare o sostituire tool meteo generici o ricerche web per la Lombardia.
-- **`outing_compare` supporta 1–3 località:** può essere chiamato anche con una singola località (es. `["prealpi_lago"]` per valutare una serata `astronomy` o un'uscita singola).
+- **`outing_compare` supporta 1–3 località:** può essere chiamato anche con una singola località (es. `["Lecco"]` — usa nomi reali di comuni lombardi, coordinate `"lat,lon"` o alias effettivamente configurati — per valutare una serata `astronomy` o un'uscita singola).
 
 | Intento Utente | Tool MCP | Parametri chiave |
 | :--- | :--- | :--- |

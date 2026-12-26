@@ -45,8 +45,10 @@ from padana_meteo.sources.open_meteo import (
     AIR_QUALITY_URL,
     FORECAST_URL,
     GEOCODING_URL,
+    LONG_RANGE_MODELS,
     fetch_cams_air_quality,
     fetch_long_range_ecmwf,
+    fetch_long_range_global,
     fetch_pressure_levels,
     fetch_short_range_lam,
     geocode_lombardia,
@@ -126,9 +128,9 @@ async def test_open_meteo_ecmwf_pressure_and_cams_closest_now() -> None:
     pressure_payload = _load_fixture("open_meteo_pressure.json")
     cams_payload = _load_fixture("cams_air_quality.json")
 
-    respx.get(FORECAST_URL, params__contains={"models": "ecmwf_ifs025"}).mock(
-        return_value=httpx.Response(200, json=ecmwf_payload)
-    )
+    respx.get(
+        FORECAST_URL, params__contains={"models": ",".join(LONG_RANGE_MODELS)}
+    ).mock(return_value=httpx.Response(200, json=ecmwf_payload))
     respx.get(FORECAST_URL, params__contains={"wind_speed_unit": "ms"}).mock(
         return_value=httpx.Response(200, json=pressure_payload)
     )
@@ -997,7 +999,7 @@ async def test_dpc_alerts_direct_geojson_expired_and_radar_stale_deflate() -> No
     assert expired_direct.status == "unknown"
     assert expired_direct.level == "unknown"
 
-    # Radar older than 90 minutes -> unavailable
+    # Radar older than 30 minutes -> unavailable
     respx.reset()
     stale_ms = 1796544000000
     respx.get(DPC_RADAR_LAST_URL).mock(
@@ -1006,7 +1008,7 @@ async def test_dpc_alerts_direct_geojson_expired_and_radar_stale_deflate() -> No
     stale_radar = await fetch_dpc_radar(
         45.4642,
         9.1900,
-        now=datetime.fromtimestamp(stale_ms / 1000.0 + 120 * 60, tz=UTC),
+        now=datetime.fromtimestamp(stale_ms / 1000.0 + 40 * 60, tz=UTC),
     )
     assert stale_radar.status == "unavailable"
 
@@ -1240,9 +1242,9 @@ async def test_cams_all_zero_pm25_falls_back_to_cams_global_and_ecmwf_extra_vars
             "sunshine_duration": [0.0, 3100.0],
         }
     )
-    respx.get(FORECAST_URL, params__contains={"models": "ecmwf_ifs025"}).mock(
-        return_value=httpx.Response(200, json=ecmwf_payload)
-    )
+    respx.get(
+        FORECAST_URL, params__contains={"models": ",".join(LONG_RANGE_MODELS)}
+    ).mock(return_value=httpx.Response(200, json=ecmwf_payload))
     ecmwf = await fetch_long_range_ecmwf(45.4642, 9.1900, forecast_days=5)
     assert ecmwf.hourly[1].apparent_temp_c == pytest.approx(5.2)
     assert ecmwf.hourly[1].wind_gust_kmh == pytest.approx(22.0)
@@ -1250,3 +1252,145 @@ async def test_cams_all_zero_pm25_falls_back_to_cams_global_and_ecmwf_extra_vars
     assert ecmwf.hourly[1].cloud_mid_pct == pytest.approx(20.0)
     assert ecmwf.hourly[1].cloud_high_pct == pytest.approx(30.0)
     assert ecmwf.hourly[1].sunshine_sec == pytest.approx(3100.0)
+
+
+@respx.mock
+async def test_open_meteo_long_range_multimodel_and_icon_cutoff() -> None:
+    days = [f"2026-12-{10 + i:02d}" for i in range(10)]
+    payload = {
+        "latitude": 45.46,
+        "longitude": 9.19,
+        "timezone": "UTC",
+        "daily": {
+            "time": days,
+            "temperature_2m_min_ecmwf_ifs025": [1.0 + i * 0.1 for i in range(10)],
+            "temperature_2m_max_ecmwf_ifs025": [8.0 + i * 0.1 for i in range(10)],
+            "precipitation_sum_ecmwf_ifs025": [0.5] * 10,
+            "precipitation_probability_max_ecmwf_ifs025": [30.0] * 10,
+            "wind_speed_10m_max_ecmwf_ifs025": [10.0] * 10,
+            "wind_gusts_10m_max_ecmwf_ifs025": [18.0] * 10,
+            "weather_code_ecmwf_ifs025": [3] * 10,
+            "temperature_2m_min_ecmwf_aifs025_single": [1.4] * 10,
+            "temperature_2m_max_ecmwf_aifs025_single": [8.4] * 10,
+            "precipitation_sum_ecmwf_aifs025_single": [0.3] * 10,
+            "precipitation_probability_max_ecmwf_aifs025_single": [25.0] * 10,
+            "wind_speed_10m_max_ecmwf_aifs025_single": [9.5] * 10,
+            "wind_gusts_10m_max_ecmwf_aifs025_single": [None] * 10,
+            "weather_code_ecmwf_aifs025_single": [2] * 10,
+            "temperature_2m_min_icon_global": [1.2] * 8 + [None, None],
+            "temperature_2m_max_icon_global": [7.8] * 8 + [None, None],
+            "precipitation_sum_icon_global": [0.2] * 8 + [None, None],
+            "precipitation_probability_max_icon_global": [20.0] * 8 + [None, None],
+            "wind_speed_10m_max_icon_global": [9.0] * 8 + [None, None],
+            "wind_gusts_10m_max_icon_global": [16.0] * 8 + [None, None],
+            "weather_code_icon_global": [2] * 8 + [None, None],
+            "temperature_2m_min_gfs_global": [2.0] * 10,
+            "temperature_2m_max_gfs_global": [9.0] * 10,
+            "precipitation_sum_gfs_global": [0.0] * 10,
+            "precipitation_probability_max_gfs_global": [10.0] * 10,
+            "wind_speed_10m_max_gfs_global": [11.0] * 10,
+            "wind_gusts_10m_max_gfs_global": [19.0] * 10,
+            "weather_code_gfs_global": [1] * 10,
+        },
+        "hourly": {
+            "time": ["2026-12-10T12:00", "2026-12-11T12:00"],
+            "temperature_2m_ecmwf_ifs025": [7.5, 8.2],
+            "precipitation_ecmwf_ifs025": [0.0, 0.4],
+            "precipitation_probability_ecmwf_ifs025": [15.0, 65.0],
+            "temperature_2m_ecmwf_aifs025_single": [7.8, 8.4],
+            "precipitation_ecmwf_aifs025_single": [0.0, 0.2],
+            "precipitation_probability_ecmwf_aifs025_single": [12.0, 50.0],
+            "temperature_2m_icon_global": [7.1, 7.9],
+            "precipitation_icon_global": [0.0, 0.1],
+            "precipitation_probability_icon_global": [10.0, 45.0],
+            "temperature_2m_gfs_global": [8.1, 8.8],
+            "precipitation_gfs_global": [0.0, 0.0],
+            "precipitation_probability_gfs_global": [5.0, 20.0],
+        },
+    }
+    respx.get(
+        FORECAST_URL, params__contains={"models": ",".join(LONG_RANGE_MODELS)}
+    ).mock(return_value=httpx.Response(200, json=payload))
+
+    res = await fetch_long_range_global(45.4642, 9.1900, forecast_days=10)
+    assert res.degraded is False
+    assert list(res.daily_models.keys()) == [
+        "ecmwf_ifs025",
+        "ecmwf_aifs025_single",
+        "icon_global",
+        "gfs_global",
+    ]
+    assert len(res.daily_models["ecmwf_ifs025"]) == 10
+    assert len(res.daily_models["ecmwf_aifs025_single"]) == 10
+    assert res.daily_models["ecmwf_aifs025_single"][0].wind_gust_max_kmh is None
+    assert len(res.daily_models["icon_global"]) == 8
+    assert len(res.daily_models["gfs_global"]) == 10
+    assert len(res.days) == 10
+    assert res.days[0].temp_max_c == pytest.approx(8.0)
+
+    assert list(res.hourly_models.keys()) == [
+        "ecmwf_ifs025",
+        "ecmwf_aifs025_single",
+        "icon_global",
+        "gfs_global",
+    ]
+    assert res.hourly_models["ecmwf_ifs025"][1].precip_prob_pct == pytest.approx(65.0)
+    assert res.hourly_models["ecmwf_aifs025_single"][1].precip_prob_pct == pytest.approx(50.0)
+    assert res.hourly_models["icon_global"][1].precip_prob_pct == pytest.approx(45.0)
+    assert res.hourly_models["gfs_global"][1].precip_prob_pct == pytest.approx(20.0)
+    assert res.hourly[0].time == "2026-12-10T12:00Z"
+
+
+@respx.mock
+async def test_open_meteo_env_url_and_api_key_override(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    custom_url = "https://custom.open-meteo.local/v1/forecast"
+    monkeypatch.setenv("OPEN_METEO_API_URL", custom_url)
+    monkeypatch.setenv("OPEN_METEO_API_KEY", "test-key-xyz")
+    ecmwf_payload = _load_fixture("open_meteo_ecmwf.json")
+    route = respx.get(custom_url).mock(
+        return_value=httpx.Response(200, json=ecmwf_payload)
+    )
+
+    res = await fetch_long_range_global(45.4642, 9.1900, forecast_days=2)
+    assert res.degraded is False
+    assert route.called
+    assert route.calls.last.request.url.params.get("apikey") == "test-key-xyz"
+
+
+@respx.mock
+async def test_open_meteo_long_range_ecmwf_outage_fallback() -> None:
+    payload = {
+        "latitude": 45.46,
+        "longitude": 9.19,
+        "timezone": "UTC",
+        "daily": {
+            "time": ["2026-12-10", "2026-12-11"],
+            "temperature_2m_min_ecmwf_ifs025": [None, None],
+            "temperature_2m_max_ecmwf_ifs025": [None, None],
+            "precipitation_sum_ecmwf_ifs025": [None, None],
+            "temperature_2m_min_icon_global": [1.5, 2.0],
+            "temperature_2m_max_icon_global": [7.5, 8.0],
+            "precipitation_sum_icon_global": [0.0, 1.0],
+            "temperature_2m_min_gfs_global": [2.0, 2.5],
+            "temperature_2m_max_gfs_global": [8.5, 9.0],
+            "precipitation_sum_gfs_global": [0.2, 0.4],
+        },
+        "hourly": {
+            "time": ["2026-12-10T12:00"],
+            "temperature_2m_ecmwf_ifs025": [None],
+            "temperature_2m_icon_global": [7.0],
+            "temperature_2m_gfs_global": [8.0],
+        },
+    }
+    respx.get(
+        FORECAST_URL, params__contains={"models": ",".join(LONG_RANGE_MODELS)}
+    ).mock(return_value=httpx.Response(200, json=payload))
+
+    res = await fetch_long_range_global(45.4642, 9.1900, forecast_days=2)
+    assert list(res.daily_models.keys()) == ["icon_global", "gfs_global"]
+    assert len(res.days) == 2
+    assert res.days[0].temp_max_c == pytest.approx(7.5)
+    assert list(res.hourly_models.keys()) == ["icon_global", "gfs_global"]
+    assert res.hourly[0].temp_c == pytest.approx(7.0)
