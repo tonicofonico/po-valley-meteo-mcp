@@ -5,13 +5,13 @@ from __future__ import annotations
 import json
 import logging
 import math
-import re
 import struct
+import time as time_mod
 import zlib
 from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Any
-from urllib.parse import urlparse, urlsplit
+from urllib.parse import urlparse
 
 import httpx
 
@@ -19,6 +19,7 @@ from po_valley_meteo import HTTP_USER_AGENT
 from po_valley_meteo.cache import TTL_DPC_RADAR, AsyncCache, normalize_coord_key
 from po_valley_meteo.models import RadarIntensity, RadarSummary
 from po_valley_meteo.sources.arpa_lombardia import haversine_km
+from po_valley_meteo.sources.http_logging import format_safe_error, log_http_failure, sanitize_url
 
 logger = logging.getLogger(__name__)
 
@@ -88,17 +89,7 @@ def dbz_to_intensity(dbz: float | None) -> RadarIntensity:
 
 def _format_safe_error(exc: Exception) -> str:
     """Format an error string without leaking URL query parameters (e.g. S3 signatures)."""
-    if isinstance(exc, httpx.HTTPStatusError):
-        parts = urlsplit(str(exc.request.url))
-        return f"HTTP {exc.response.status_code} on {parts.scheme}://{parts.netloc}{parts.path}"
-    if isinstance(exc, httpx.RequestError):
-        try:
-            parts = urlsplit(str(exc.request.url))
-            return f"{type(exc).__name__} on {parts.scheme}://{parts.netloc}{parts.path}"
-        except RuntimeError:
-            pass
-    sanitized = re.sub(r"\?[^\s'\"<>]+", "?<redacted>", str(exc))
-    return f"{type(exc).__name__}: {sanitized}"
+    return format_safe_error(exc)
 
 
 def _unavailable(observed_at: str | None = None) -> RadarSummary:
@@ -111,7 +102,7 @@ def _validate_s3_presigned_url(url: str) -> None:
     parsed = urlparse(url)
     host = (parsed.hostname or "").lower()
     if parsed.scheme != "https" or not (host == "amazonaws.com" or host.endswith(".amazonaws.com")):
-        raise ValueError(f"Disallowed radar download URL host: {url}")
+        raise ValueError(f"Disallowed radar download URL host: {sanitize_url(url)}")
 
 
 def _latlon_to_tmerc(lat: float, lon: float) -> tuple[float, float]:
@@ -700,6 +691,8 @@ async def fetch_dpc_radar(
     owns_client = client is None
     http = client or httpx.AsyncClient(timeout=timeout, headers={"User-Agent": HTTP_USER_AGENT})
     observed_at: str | None = None
+    operation = "find_last_product"
+    req_t0 = time_mod.perf_counter()
     try:
         meta_bytes, _ = await _stream_bounded_bytes(
             http, "GET", DPC_RADAR_LAST_URL, headers=headers, timeout=timeout
@@ -713,6 +706,8 @@ async def fetch_dpc_radar(
             logger.warning("DPC radar frame stale or invalid observed_at=%s", observed_at)
             return _unavailable(observed_at)
 
+        operation = "download_product"
+        req_t0 = time_mod.perf_counter()
         dl_bytes, content_type = await _stream_bounded_bytes(
             http,
             "POST",
@@ -729,13 +724,18 @@ async def fetch_dpc_radar(
             if isinstance(presigned_url, str) and presigned_url.strip():
                 s3_url = presigned_url.strip()
                 _validate_s3_presigned_url(s3_url)
+                operation = "download_s3_geotiff"
+                req_t0 = time_mod.perf_counter()
                 tif_bytes, _ = await _stream_bounded_bytes(
                     http, "GET", s3_url, timeout=timeout
                 )
+                operation = "decode_geotiff"
                 summary = active_decoder(tif_bytes, lat, lon, radius_km)
             else:
+                operation = "parse_payload"
                 summary = _parse_radar_payload(dl_json, lat, lon, radius_km)
         else:
+            operation = "decode_geotiff"
             summary = active_decoder(dl_bytes, lat, lon, radius_km)
 
         if summary is None:
@@ -754,7 +754,13 @@ async def fetch_dpc_radar(
             )
         return summary
     except (httpx.HTTPError, ValueError) as exc:
-        logger.warning("DPC radar fetch/decode failed: %s", _format_safe_error(exc))
+        log_http_failure(
+            logger,
+            source="dpc_radar",
+            operation=operation,
+            exc=exc,
+            duration_ms=(time_mod.perf_counter() - req_t0) * 1000.0,
+        )
         return _unavailable(observed_at)
     finally:
         if owns_client:

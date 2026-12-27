@@ -22,6 +22,7 @@ from po_valley_meteo.models import (
     RadarSummary,
 )
 from po_valley_meteo.server import main
+from po_valley_meteo.sources.arpa_lombardia import ArpaWeatherContractResult
 from po_valley_meteo.sources.open_meteo import (
     FORECAST_URL,
     LAM_MODELS,
@@ -141,6 +142,18 @@ async def test_run_self_check_aifs_all_null_regression(
     async def _fake_arpa_weather(*args: Any, **kwargs: Any) -> GroundObservation:
         return GroundObservation(src="arpa", temp_c=7.5, rh_pct=65.0)
 
+    async def _fake_arpa_probe(*args: Any, **kwargs: Any) -> ArpaWeatherContractResult:
+        return ArpaWeatherContractResult(
+            status="ok",
+            reason="ok",
+            station_id="620",
+            station_name="Milano v.Brera",
+            metric="temp_c",
+            value=7.5,
+            observed_at="2026-12-26T12:40:00+01:00",
+            age_minutes=20.0,
+        )
+
     async def _fake_arpa_air(*args: Any, **kwargs: Any) -> AirQualityObservation:
         return AirQualityObservation(src="arpa", pm25=14.0, pm10=22.0)
 
@@ -169,6 +182,7 @@ async def test_run_self_check_aifs_all_null_regression(
         return NowcastOutput(status="ok", location="milano_centro")
 
     monkeypatch.setattr("po_valley_meteo.cli.fetch_arpa_weather", _fake_arpa_weather)
+    monkeypatch.setattr("po_valley_meteo.cli.probe_arpa_weather_contract", _fake_arpa_probe)
     monkeypatch.setattr("po_valley_meteo.cli.fetch_arpa_air_quality", _fake_arpa_air)
     monkeypatch.setattr("po_valley_meteo.cli.fetch_dpc_radar", _fake_radar)
     monkeypatch.setattr("po_valley_meteo.cli.fetch_dpc_alerts", _fake_alerts)

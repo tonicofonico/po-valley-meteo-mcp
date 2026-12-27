@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import logging
 import os
+import time as time_mod
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, Literal
 from zoneinfo import ZoneInfo
 
 import httpx
@@ -23,6 +24,7 @@ from po_valley_meteo.cache import (
     normalize_coord_key,
 )
 from po_valley_meteo.models import AirQualityObservation, Coordinates, HourlyPoint, MinutelySlot
+from po_valley_meteo.sources.http_logging import log_http_failure
 
 logger = logging.getLogger(__name__)
 
@@ -105,12 +107,16 @@ CAMS_VARS = (
 _HOURLY_VALUE_FIELDS = tuple(f for f in HourlyPoint.model_fields if f != "time")
 
 
+FailureKind = Literal["transport", "contract"]
+
+
 class LamForecastResult(BaseModel):
     """Short-range LAM multi-model forecast and 15-minute nowcast slots."""
 
     models: dict[str, list[HourlyPoint]] = Field(default_factory=dict)
     minutely_15: list[MinutelySlot] = Field(default_factory=list)
     degraded: bool = False
+    failure_kind: FailureKind | None = None
 
 
 class LongRangeDay(BaseModel):
@@ -134,6 +140,7 @@ class LongRangeResult(BaseModel):
     daily_models: dict[str, list[LongRangeDay]] = Field(default_factory=dict)
     hourly_models: dict[str, list[HourlyPoint]] = Field(default_factory=dict)
     degraded: bool = False
+    failure_kind: FailureKind | None = None
 
 
 class CamsAirQualityResult(BaseModel):
@@ -142,6 +149,7 @@ class CamsAirQualityResult(BaseModel):
     current: AirQualityObservation | None = None
     hourly: list[HourlyPoint] = Field(default_factory=list)
     degraded: bool = False
+    failure_kind: FailureKind | None = None
 
 
 def _at(seq: list[Any] | None, idx: int) -> Any:
@@ -189,26 +197,30 @@ def _parse_iso_utc(raw: str) -> datetime | None:
     return dt.astimezone(UTC)
 
 
-async def _fetch_json_cached(
+async def _fetch_json_cached_detailed(
     url: str,
     params: dict[str, Any],
     *,
     cache_key: str,
     source: str,
+    operation: str | None = None,
     ttl_seconds: int,
     max_stale_s: float = MAX_STALE_REALTIME_S,
     cache: AsyncCache | None,
     client: httpx.AsyncClient | None,
     timeout: float,
-) -> tuple[dict[str, Any] | None, bool]:
-    """Fetch JSON from URL with cache lookup and bounded stale fallback."""
+) -> tuple[dict[str, Any] | None, bool, FailureKind | None]:
+    """Fetch JSON from URL returning (payload, degraded, failure_kind)."""
     if cache is not None:
         cached = await cache.get(cache_key)
         if cached is not None and isinstance(cached.value, dict):
-            return cached.value, False
+            return cached.value, False, None
 
     owns_client = client is None
     http = client or httpx.AsyncClient(timeout=timeout, headers={"User-Agent": HTTP_USER_AGENT})
+    op_name = operation or source
+    t0 = time_mod.perf_counter()
+    failure_kind: FailureKind | None = None
     try:
         resp = await http.get(url, params=_inject_om_api_key(params), timeout=timeout)
         resp.raise_for_status()
@@ -217,17 +229,63 @@ async def _fetch_json_cached(
             raise ValueError("Unexpected non-dict JSON response")
         if cache is not None:
             await cache.set(cache_key, payload, source=source, ttl_seconds=ttl_seconds)
-        return payload, False
-    except (httpx.HTTPError, ValueError) as exc:
-        logger.warning("Open-Meteo fetch failed for %s (%s): %s", source, cache_key, exc)
-        if cache is not None:
-            stale = await cache.get(cache_key, allow_stale=True, max_stale_s=max_stale_s)
-            if stale is not None and isinstance(stale.value, dict):
-                return stale.value, True
-        return None, True
+        return payload, False, None
+    except httpx.HTTPError as exc:
+        failure_kind = "transport"
+        log_http_failure(
+            logger,
+            source=source,
+            operation=op_name,
+            exc=exc,
+            duration_ms=(time_mod.perf_counter() - t0) * 1000.0,
+        )
+    except ValueError as exc:
+        failure_kind = "contract"
+        log_http_failure(
+            logger,
+            source=source,
+            operation=op_name,
+            exc=exc,
+            duration_ms=(time_mod.perf_counter() - t0) * 1000.0,
+        )
     finally:
         if owns_client:
             await http.aclose()
+
+    if cache is not None:
+        stale = await cache.get(cache_key, allow_stale=True, max_stale_s=max_stale_s)
+        if stale is not None and isinstance(stale.value, dict):
+            return stale.value, True, failure_kind
+    return None, True, failure_kind
+
+
+async def _fetch_json_cached(
+    url: str,
+    params: dict[str, Any],
+    *,
+    cache_key: str,
+    source: str,
+    operation: str | None = None,
+    ttl_seconds: int,
+    max_stale_s: float = MAX_STALE_REALTIME_S,
+    cache: AsyncCache | None,
+    client: httpx.AsyncClient | None,
+    timeout: float,
+) -> tuple[dict[str, Any] | None, bool]:
+    """Fetch JSON from URL with cache lookup and bounded stale fallback."""
+    payload, degraded, _kind = await _fetch_json_cached_detailed(
+        url,
+        params,
+        cache_key=cache_key,
+        source=source,
+        operation=operation,
+        ttl_seconds=ttl_seconds,
+        max_stale_s=max_stale_s,
+        cache=cache,
+        client=client,
+        timeout=timeout,
+    )
+    return payload, degraded
 
 
 def _normalize_om_time(ts: Any, payload: dict[str, Any]) -> str:
@@ -298,6 +356,7 @@ def _extract_minutely(
     minutely_dict: dict[str, Any],
     *,
     payload: dict[str, Any] | None = None,
+    strict_precip: bool = False,
 ) -> list[MinutelySlot]:
     times = minutely_dict.get("time") or []
     if not times:
@@ -319,7 +378,10 @@ def _extract_minutely(
 
     slots: list[MinutelySlot] = []
     for i, ts in enumerate(times):
-        precip = _to_float(pick("precipitation", i))
+        raw_precip = pick("precipitation", i)
+        precip = (
+            None if strict_precip and isinstance(raw_precip, bool) else _to_float(raw_precip)
+        )
         slots.append(
             MinutelySlot(
                 time=_normalize_om_time(ts, pl),
@@ -339,6 +401,7 @@ async def fetch_short_range_lam(
     forecast_days: int = 3,
     past_days: int = 0,
     include_minutely: bool = True,
+    strict_precip: bool = False,
     cache: AsyncCache | None = None,
     client: httpx.AsyncClient | None = None,
     timeout: float = DEFAULT_TIMEOUT,
@@ -364,7 +427,7 @@ async def fetch_short_range_lam(
     if include_minutely:
         params["minutely_15"] = ",".join(MINUTELY_15_VARS)
 
-    payload, degraded = await _fetch_json_cached(
+    payload, degraded, failure_kind = await _fetch_json_cached_detailed(
         _resolve_om_url("OPEN_METEO_API_URL", FORECAST_URL),
         params,
         cache_key=cache_key,
@@ -376,7 +439,7 @@ async def fetch_short_range_lam(
         timeout=timeout,
     )
     if payload is None:
-        return LamForecastResult(degraded=True)
+        return LamForecastResult(degraded=True, failure_kind=failure_kind)
 
     hourly_dict = payload.get("hourly") or {}
     models: dict[str, list[HourlyPoint]] = {}
@@ -394,7 +457,9 @@ async def fetch_short_range_lam(
         if pts:
             models[LAM_MODELS[0]] = pts
 
-    minutely_slots = _extract_minutely(payload.get("minutely_15") or {}, payload=payload)
+    minutely_slots = _extract_minutely(
+        payload.get("minutely_15") or {}, payload=payload, strict_precip=strict_precip
+    )
     return LamForecastResult(models=models, minutely_15=minutely_slots, degraded=degraded)
 
 
@@ -492,7 +557,7 @@ async def fetch_long_range_global(
         "timezone": "UTC",
     }
 
-    payload, degraded = await _fetch_json_cached(
+    payload, degraded, failure_kind = await _fetch_json_cached_detailed(
         _resolve_om_url("OPEN_METEO_API_URL", FORECAST_URL),
         params,
         cache_key=cache_key,
@@ -504,7 +569,7 @@ async def fetch_long_range_global(
         timeout=timeout,
     )
     if payload is None:
-        return LongRangeResult(degraded=True)
+        return LongRangeResult(degraded=True, failure_kind=failure_kind)
 
     daily_dict = payload.get("daily") or {}
     hourly_dict = payload.get("hourly") or {}
@@ -684,7 +749,7 @@ async def fetch_cams_air_quality(
     }
 
     aq_url = _resolve_om_url("OPEN_METEO_AIR_QUALITY_URL", AIR_QUALITY_URL)
-    payload, degraded = await _fetch_json_cached(
+    payload, degraded, failure_kind = await _fetch_json_cached_detailed(
         aq_url,
         params,
         cache_key=cache_key,
@@ -695,7 +760,7 @@ async def fetch_cams_air_quality(
         timeout=timeout,
     )
     if payload is None:
-        return CamsAirQualityResult(degraded=True)
+        return CamsAirQualityResult(degraded=True, failure_kind=failure_kind)
 
     now_dt = _normalize_utc(now)
     result = _parse_cams_payload(payload, degraded=degraded, now_dt=now_dt)
@@ -703,8 +768,7 @@ async def fetch_cams_air_quality(
     pm25_vals = [pt.pm25 for pt in result.hourly if pt.pm25 is not None]
     if pm25_vals and all(val <= 0.0 for val in pm25_vals):
         logger.warning(
-            "CAMS default domain returned all-zero PM2.5 (%s); retrying with domains=cams_global",
-            cache_key,
+            "CAMS default domain returned all-zero PM2.5, retrying with domains=cams_global"
         )
         global_payload, global_degraded = await _fetch_json_cached(
             aq_url,

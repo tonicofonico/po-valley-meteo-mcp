@@ -1,8 +1,21 @@
 name: Upstream Contract Check
 
+# ARPA Lombardia Socrata 647i-nhxk declares a 6-hour official update cadence
+# (distinct from sensor sampling rate, with no guaranteed morning publish time).
+# Strict mode separates operational freshness (4h) from diagnostic contract health:
+#   - OK   (exit 0): valid contract, newest required reading in [-5, 240] min
+#   - WARN (exit 0): stale_upstream, valid direct contract in (240, 480] min
+#   - FAIL (exit 1): >480 min (stale_excessive), contract/timestamp/coverage/no_data/transport
+# Transient GET failures (timeout, network error, 429/502/503/504) are retried once
+# inside the CLI with Retry-After or 5-15s jitter, within the job time budget.
+#
+# To inspect recent scheduled runs (excluding manual dispatches):
+#   gh api 'repos/tonicofonico/po-valley-meteo-mcp/actions/workflows/upstream-check.yml/runs?event=schedule&per_page=5' \
+#     --jq '.workflow_runs[] | [.created_at, .status, .conclusion, .html_url] | @tsv'
+
 on:
   schedule:
-    - cron: "17 9 * * *" # Daily at 09:17 UTC (after morning ARPA batch)
+    - cron: "17 9 * * *" # Daily at 09:17 UTC (10:17 CET / 11:17 CEST)
   workflow_dispatch:
     inputs:
       run_e2e_live:
@@ -15,7 +28,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}
+  group: ${{ github.workflow }}-${{ github.event_name }}
   cancel-in-progress: true
 
 jobs:
@@ -34,15 +47,10 @@ jobs:
           python-version: "3.14"
       - id: sync
         run: uv sync --locked --dev
-      - name: Run strict upstream self-check (with 1 fresh-cache retry)
+      - name: Run strict upstream self-check
         env:
           PO_VALLEY_CONFIG: config.example.yaml
-        run: |
-          uv run --no-sync po-valley-meteo --self-check --strict --location milano_centro || (
-            echo "First attempt failed; retrying in 20s with fresh cache to rule out transient flake..."
-            sleep 20
-            uv run --no-sync po-valley-meteo --self-check --strict --location milano_centro
-          )
+        run: uv run --no-sync po-valley-meteo --self-check --strict --location milano_centro
       - name: Run opt-in live E2E tests
         if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && inputs.run_e2e_live && steps.sync.outcome == 'success' }}
         run: uv run --no-sync pytest -m live -v
