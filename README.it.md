@@ -169,7 +169,7 @@ flowchart LR
     C --> T["4 Tool FastMCP\n(stdio)"]
 ```
 
-- **Nowcasting (0–3h):** ARPA Lombardia Socrata (`647i-nhxk` meteo, `nicp-bhqi` query split PM giornalieri ≤ 54h + gas orari ≤ 36h, Haversine 15 km) → **fallback METAR live NOAA** (entro 20 km, ≤ 60 min se ARPA assente oppure **≤ 45 min se ARPA > 90 min**) → Open-Meteo LAM; Radar VMI DPC (protocollo 3-step + decoder GeoTIFF pure-Python Float32, freschezza **≤ 30 min**); CAMS AQ/AOD con guardia `cams_europe == 0.0 → cams_global`.
+- **Nowcasting (0–3h):** ARPA Lombardia Socrata (`647i-nhxk` meteo fino a 4h, `nicp-bhqi` query split PM giornalieri ≤ 54h + gas orari ≤ 36h, Haversine 15 km) → **fallback METAR live NOAA** (entro 20 km, ≤ 60 min se ARPA assente oppure **≤ 45 min se ARPA > 90 min**; altrimenti un dato ARPA valido fino a 4h resta in uso) → Open-Meteo LAM; Radar VMI DPC (protocollo 3-step + decoder GeoTIFF pure-Python Float32, freschezza **≤ 30 min**); CAMS AQ/AOD con guardia `cams_europe == 0.0 → cams_global`.
 - **Breve termine (0–72h):** blending LAM in chiamata singola — `italia_meteo_arpae_icon_2i` (`0.45`), `icon_d2` (`0.35`), `meteofrance_arome_france_hd` (`0.20`).
 - **Medio-lungo termine (4–10g):** ensemble globale a 4 modelli in singola chiamata HTTP — `ecmwf_ifs025` (`0.35`), `ecmwf_aifs025_single` (`0.25`), `icon_global` (`0.25`, cutoff ~giorno 8), `gfs_global` (`0.15`), con rinormalizzazione per campo (es. raffiche assenti su AIFS) e `confidence`/`divergence_note` basati sullo spread.
 - **Allerte DPC:** bollettini ufficiali `pcm-dpc` (cache manifest 60 min, cache zona 30 gg, campo `alerts_dpc_coverage: "partial"` se oggi è noto/verde e domani non è ancora emesso).
@@ -185,7 +185,7 @@ flowchart LR
 - **Correlazione famiglie di modelli:** `ICON-2I` + `ICON-D2` condividono l'`80%` del breve termine; `ECMWF IFS` + `AIFS` condividono l'analisi iniziale (`60%` del globale).
 - **Risoluzione temporale AIFS:** step nativi a 6h interpolati da Open-Meteo e privi di raffiche al suolo.
 - **Seeing astronomico:** il vento a 300 hPa e lo shear 850–500 hPa non catturano la turbolenza dello strato limite urbano.
-- **Latenza ARPA Socrata:** ritardi fisiologici 1–4h; timestamp pubblicati in `UTC+1` fisso tutto l'anno (gestito correttamente nel codice).
+- **Latenza ARPA Socrata:** il dataset `647i-nhxk` dichiara una cadenza ufficiale di aggiornamento di **6 ore**; timestamp pubblicati in `UTC+1` fisso tutto l'anno (gestito correttamente nel codice). In produzione `nowcast_urban` mantiene il limite operativo di 4h (`240 min`), mentre `--self-check --strict` segnala avviso (`stale_upstream`) tra 4h e 8h (`480 min`) e fallisce oltre 8h.
 
 ---
 

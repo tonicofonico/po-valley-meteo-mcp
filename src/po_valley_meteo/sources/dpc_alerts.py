@@ -7,6 +7,7 @@ import json
 import logging
 import os
 import re
+import time as time_mod
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
 from urllib.parse import urlparse
@@ -22,6 +23,7 @@ from po_valley_meteo.cache import (
     AsyncCache,
 )
 from po_valley_meteo.models import AlertLevel, DpcAlert
+from po_valley_meteo.sources.http_logging import log_http_failure, sanitize_url
 
 logger = logging.getLogger(__name__)
 
@@ -108,10 +110,11 @@ async def _github_api_get_json(
             return payload, True
         if status == 403:
             remaining = exc.response.headers.get("X-RateLimit-Remaining")
+            safe_url = sanitize_url(url)
             if remaining == "0":
-                logger.warning("GitHub API rate limit exhausted (HTTP 403) on %s", url)
+                logger.warning("GitHub API rate limit exhausted (HTTP 403) on %s", safe_url)
             else:
-                logger.warning("GitHub API returned HTTP 403 on %s", url)
+                logger.warning("GitHub API returned HTTP 403 on %s", safe_url)
         raise
 
 
@@ -639,6 +642,7 @@ async def resolve_dpc_zone(
     ref_date = target_date or datetime.now(ROME_TZ).date()
     owns_client = client is None
     http = client or httpx.AsyncClient(timeout=timeout, headers={"User-Agent": HTTP_USER_AGENT})
+    req_t0 = time_mod.perf_counter()
     try:
         topo_payload, _, _ = await _fetch_latest_bulletin_topo(
             target_date=ref_date, cache=cache, http=http, timeout=timeout
@@ -653,12 +657,12 @@ async def resolve_dpc_zone(
             )
         return zone
     except (httpx.HTTPError, ValueError) as exc:
-        logger.warning(
-            "Failed to resolve DPC zone for (%s, %.3f, %.3f): %s",
-            place_name,
-            lat,
-            lon,
-            exc,
+        log_http_failure(
+            logger,
+            source="dpc_alerts",
+            operation="resolve_zone",
+            exc=exc,
+            duration_ms=(time_mod.perf_counter() - req_t0) * 1000.0,
         )
         return None
     finally:
@@ -702,6 +706,7 @@ async def fetch_dpc_alerts(
 
     owns_client = client is None
     http = client or httpx.AsyncClient(timeout=timeout, headers={"User-Agent": HTTP_USER_AGENT})
+    req_t0 = time_mod.perf_counter()
     try:
         topo_payload, validity_str, token_expired = await _fetch_latest_bulletin_topo(
             target_date=ref_date, cache=cache, http=http, timeout=timeout
@@ -726,11 +731,12 @@ async def fetch_dpc_alerts(
             )
         return alert
     except (httpx.HTTPError, ValueError) as exc:
-        logger.warning(
-            "DPC alerts fallback for zone=%s date=%s: %s",
-            norm_zone or "auto",
-            date_str,
-            exc,
+        log_http_failure(
+            logger,
+            source="dpc_alerts",
+            operation="fetch_bulletin",
+            exc=exc,
+            duration_ms=(time_mod.perf_counter() - req_t0) * 1000.0,
         )
         if cache is not None:
             stale = await cache.get(

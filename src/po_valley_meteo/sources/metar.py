@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import re
+import time as time_mod
 from datetime import UTC, datetime
 from fractions import Fraction
 from typing import Any
@@ -14,6 +15,7 @@ from po_valley_meteo import HTTP_USER_AGENT
 from po_valley_meteo.cache import TTL_METAR, AsyncCache
 from po_valley_meteo.models import MetarObservation
 from po_valley_meteo.sources.arpa_lombardia import haversine_km
+from po_valley_meteo.sources.http_logging import log_http_failure
 
 logger = logging.getLogger(__name__)
 
@@ -184,6 +186,7 @@ async def fetch_nearest_metar(
 
     owns_client = client is None
     http = client or httpx.AsyncClient(timeout=timeout, headers={"User-Agent": HTTP_USER_AGENT})
+    req_t0 = time_mod.perf_counter()
     try:
         resp = await http.get(
             METAR_API_URL,
@@ -206,7 +209,13 @@ async def fetch_nearest_metar(
             )
         return parsed_obs
     except (httpx.HTTPError, ValueError) as exc:
-        logger.warning("METAR fetch failed for %s: %s", nearest_icao, exc)
+        log_http_failure(
+            logger,
+            source="metar",
+            operation="awc_metar",
+            exc=exc,
+            duration_ms=(time_mod.perf_counter() - req_t0) * 1000.0,
+        )
         return None
     finally:
         if owns_client:

@@ -180,7 +180,7 @@ flowchart LR
     C --> T["4 FastMCP Tools\n(stdio)"]
 ```
 
-- **Nowcasting (0–3h):** ARPA Lombardia Socrata (`647i-nhxk` weather, `nicp-bhqi` split daily PM ≤ 54h + hourly NO2/O3 ≤ 36h, Haversine 15 km) → **fresh NOAA METAR fallback** (within 20 km, ≤ 60 min when ARPA is missing or **≤ 45 min when ARPA > 90 min**) → Open-Meteo LAM; DPC VMI Radar (3-step REST + pure-Python Float32 GeoTIFF decoder, `<= 30 min` freshness); CAMS AQ/AOD with automatic `cams_europe == 0.0 → cams_global` fallback.
+- **Nowcasting (0–3h):** ARPA Lombardia Socrata (`647i-nhxk` weather up to 4h old, `nicp-bhqi` split daily PM ≤ 54h + hourly NO2/O3 ≤ 36h, Haversine 15 km) → **fresh NOAA METAR fallback** (within 20 km, ≤ 60 min when ARPA is missing or **≤ 45 min when ARPA > 90 min**; otherwise valid ARPA up to 4h is kept) → Open-Meteo LAM; DPC VMI Radar (3-step REST + pure-Python Float32 GeoTIFF decoder, `<= 30 min` freshness); CAMS AQ/AOD with automatic `cams_europe == 0.0 → cams_global` fallback.
 - **Short-range (0–72h):** single-request LAM blend — `italia_meteo_arpae_icon_2i` (`0.45`), `icon_d2` (`0.35`), `meteofrance_arome_france_hd` (`0.20`).
 - **Medium/long-range (4–10d):** single-request 4-model global ensemble — `ecmwf_ifs025` (`0.35`), `ecmwf_aifs025_single` (`0.25`), `icon_global` (`0.25`, cutoff ~day 8), `gfs_global` (`0.15`), with per-field weight renormalization (e.g. AIFS has no gusts) and spread-based `confidence`/`divergence_note`.
 - **DPC Alerts:** `pcm-dpc` criticality bulletins (60-min manifest cache, 30-day zone cache, explicit `alerts_dpc_coverage: "partial"` when today is green/known and tomorrow is not yet issued).
@@ -195,7 +195,7 @@ flowchart LR
 - **Model family correlation:** `ICON-2I` + `ICON-D2` share `0.80` of short-range weight; `ECMWF IFS` + `AIFS` share initial analysis (`0.60` of global weight), so spread-based `confidence` measures inter-model agreement rather than calibrated probability.
 - **AIFS temporal resolution:** Open-Meteo serves `ecmwf_aifs025_single` interpolated from 6-hour native steps and without surface gusts.
 - **Astronomy seeing proxy:** 300 hPa jet wind and 850–500 hPa shear do not capture urban boundary-layer turbulence.
-- **ARPA Socrata lag:** Open Data weather observations can lag 1–4 hours; timestamps are fixed UTC+1 (CET) year-round and handled accordingly.
+- **ARPA Socrata lag:** Regione Lombardia `647i-nhxk` declares a **6-hour** official update cadence; timestamps are fixed UTC+1 (CET) year-round and handled accordingly. Production `nowcast_urban` keeps a 4-hour (`240 min`) freshness cap, while `--self-check --strict` warns (`stale_upstream`) between 4h and 8h (`480 min`) and fails beyond 8h.
 
 ---
 
