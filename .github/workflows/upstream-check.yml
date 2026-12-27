@@ -50,7 +50,10 @@ jobs:
       - name: Run strict upstream self-check
         env:
           PO_VALLEY_CONFIG: config.example.yaml
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: uv run --no-sync po-valley-meteo --self-check --strict --location milano_centro
       - name: Run opt-in live E2E tests
         if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && inputs.run_e2e_live && steps.sync.outcome == 'success' }}
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: uv run --no-sync pytest -m live -v
