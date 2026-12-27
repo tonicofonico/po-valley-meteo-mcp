@@ -3,6 +3,20 @@
 All notable changes to `po-valley-meteo-mcp` are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
 
+## [0.2.1] - 2026-12-27
+
+### Changed
+- **Project rename:** renamed repository, Python package, CLI script, and env var from `padana-meteo-mcp` to `po-valley-meteo-mcp` (`po_valley_meteo`, `po-valley-meteo`, `PO_VALLEY_CONFIG`, `forecast_multi`, `detect_microclimate_flags`, `PO_VALLEY_AIRPORTS`).
+- **Dependency bounds & security:** tightened runtime constraints to `fastmcp>=4.2.11,<5` and `pydantic>=2.12,<3` and upgraded `fastmcp`/`fastmcp-slim` to `4.2.11` in `uv.lock`.
+- **Hardened CI & Dependabot:** pinned GitHub Actions by commit SHA (`persist-credentials: false`, `require-checksums: true`), added Python `3.12`/`3.14` matrix, `uv sync --locked --dev`, `uv build --no-sources`, and configured `.github/dependabot.yml` (`uv` weekly grouped, `github-actions` monthly, 7-day cooldown).
+
+### Added
+- **Strict upstream contract check:** added `--strict` to `po-valley-meteo --self-check` (verifying all 8 probes and all 4 global models including `ecmwf_aifs025_single` against all-null payloads) plus a separate daily `.github/workflows/upstream-check.yml` workflow (`09:17 UTC`).
+- **Discovery & community polish:** added PEP 639 metadata (`license`, `authors`, `keywords`, `classifiers`, `[project.urls]`), GitHub YAML Issue Templates (`bug_report`, `upstream_drift`, `feature_request`), `MCP stdio` badge, compact JSON output example, and Mermaid architecture diagrams in both `README.md` and `README.it.md`.
+
+### Security
+- **DPC radar log sanitization:** stripped URL query parameters (such as presigned S3 signatures) from warning logs in `dpc_radar.py`.
+
 ## [0.2.0] - 2026-12-26
 
 ### Added
